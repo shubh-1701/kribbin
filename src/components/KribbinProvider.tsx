@@ -484,10 +484,13 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
       showToast(`Supabase sync note: ${error}`);
       return { ok: false, error };
     }
-    const liveProfiles = await fetchLiveDiscoveryProfiles(
-      supabase,
-      supabaseAuthUserId
-    );
+    const [ownProfile, liveProfiles] = await Promise.all([
+      fetchCurrentUserProfile(supabase, supabaseAuthUserId),
+      fetchLiveDiscoveryProfiles(supabase, supabaseAuthUserId),
+    ]);
+    if (ownProfile) {
+      setCurrentUser(ownProfile);
+    }
     if (liveProfiles) {
       setProfiles(liveProfiles);
     }

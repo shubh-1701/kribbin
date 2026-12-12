@@ -221,10 +221,20 @@ export async function upsertOnboardingProfile(
   authUserId: string,
   profile: KribbinUserProfile
 ): Promise<{ error?: string }> {
+  const slug = profile.full_name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 18);
+  const resolvedUsername =
+    !profile.username || profile.username === "aarav_sharma"
+      ? `${slug || "member"}_${authUserId.slice(0, 6)}`
+      : profile.username;
+
   const { error: profileErr } = await supabase.from("profiles").upsert(
     {
       id: authUserId,
-      username: profile.username,
+      username: resolvedUsername,
       full_name: profile.full_name,
       age: profile.age,
       gender: profile.gender,
@@ -265,9 +275,19 @@ export async function upsertOnboardingProfile(
   if (profileErr) return { error: profileErr.message };
 
   if (profile.intent_mode === "host" && profile.listing) {
+    const isUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        profile.listing.id
+      );
+    const listingId = isUuid
+      ? profile.listing.id
+      : typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : profile.listing.id;
+
     const { error: listErr } = await supabase.from("listings").upsert(
       {
-        id: profile.listing.id,
+        id: listingId,
         host_id: authUserId,
         title: profile.listing.title,
         bhk_type: profile.listing.bhk_type,
