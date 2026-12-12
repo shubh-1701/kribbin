@@ -1,7 +1,14 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/card/", "/api/og/", "/auth/callback", "/icon.svg"];
+const PUBLIC_PATHS = [
+  "/card/",
+  "/api/og/",
+  "/auth/callback",
+  "/icon.svg",
+  "/privacy",
+  "/terms",
+];
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;

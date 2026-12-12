@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   CheckCircle2,
   Linkedin,
@@ -576,10 +577,20 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             </button>
           </div>
 
-          <p className="text-[11px] text-zinc-500 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-            <span>Shareable /card links remain public without login.</span>
-          </p>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+              <span>Shareable /card links remain public.</span>
+            </span>
+            <span className="flex items-center gap-2 shrink-0">
+              <Link href="/privacy" className="hover:text-zinc-800 underline">
+                Privacy
+              </Link>
+              <Link href="/terms" className="hover:text-zinc-800 underline">
+                Terms
+              </Link>
+            </span>
+          </div>
         </div>
       )}
     </Dialog>
