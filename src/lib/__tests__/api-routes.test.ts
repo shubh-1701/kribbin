@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { GET as cronGet } from "@/app/api/cron/expire-listings/route";
+import { POST as renewPost } from "@/app/api/listings/[id]/renew/route";
+
+test("GET /api/cron/expire-listings enforces CRON_SECRET and returns success summary", async () => {
+  const prevSecret = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = "test-cron-secret";
+
+  try {
+    const unauthorizedRes = await cronGet(
+      new Request("http://localhost:3000/api/cron/expire-listings", {
+        method: "GET",
+      })
+    );
+    assert.equal(unauthorizedRes.status, 401);
+
+    const authorizedRes = await cronGet(
+      new Request("http://localhost:3000/api/cron/expire-listings", {
+        method: "GET",
+        headers: { authorization: "Bearer test-cron-secret" },
+      })
+    );
+    assert.equal(authorizedRes.status, 200);
+    const body = (await authorizedRes.json()) as {
+      success: boolean;
+      expiredCount: number;
+      timestamp: string;
+      reminderIds: string[];
+    };
+    assert.equal(body.success, true);
+    assert.equal(typeof body.expiredCount, "number");
+    assert.ok(Date.parse(body.timestamp) > 0);
+    assert.ok(body.reminderIds.includes("lst-hsr-202"));
+  } finally {
+    if (prevSecret === undefined) {
+      delete process.env.CRON_SECRET;
+    } else {
+      process.env.CRON_SECRET = prevSecret;
+    }
+  }
+});
+
+test("POST /api/listings/[id]/renew performs 1-tap renewal and resets expires_at", async () => {
+  const req = new Request(
+    "http://localhost:3000/api/listings/lst-hsr-202/renew",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "u-ananya-hsr" }),
+    }
+  );
+  const res = await renewPost(req, {
+    params: Promise.resolve({ id: "lst-hsr-202" }),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    ok: boolean;
+    status: string;
+    listingId: string;
+    expires_at: string;
+  };
+  assert.equal(body.ok, true);
+  assert.equal(body.status, "active");
+  assert.equal(body.listingId, "lst-hsr-202");
+  assert.ok(new Date(body.expires_at).getTime() > Date.now() + 6 * 86400 * 1000);
+});
