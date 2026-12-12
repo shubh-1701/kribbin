@@ -7,6 +7,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  Phone,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -31,13 +32,18 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     showToast,
   } = useKribbin();
 
-  const [authMode, setAuthMode] = useState<"signup" | "signin" | "magic">("signup");
+  const [authMode, setAuthMode] = useState<
+    "signup" | "signin" | "magic" | "phone"
+  >("signup");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("+91 ");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
   const [emailOtpCode, setEmailOtpCode] = useState("");
+  const [phoneOtpCode, setPhoneOtpCode] = useState("");
   const [enabledOAuth, setEnabledOAuth] = useState<{
     google: boolean;
     linkedin_oidc: boolean;
@@ -88,6 +94,33 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
 
     setSubmitting(true);
+
+    if (authMode === "phone") {
+      if (!enabledOAuth.phone) {
+        setSubmitting(false);
+        showToast(
+          "Phone SMS OTP needs Twilio or MSG91 configured in Supabase → Providers → Phone."
+        );
+        return;
+      }
+      const cleaned = phone.replace(/[\s\-()]/g, "");
+      const formattedPhone = cleaned.startsWith("+")
+        ? cleaned
+        : `+91${cleaned.replace(/\D/g, "")}`;
+      const { error } = await supabase.auth.signInWithOtp({
+        phone: formattedPhone,
+      });
+      setSubmitting(false);
+      if (error) {
+        showToast(error.message);
+        return;
+      }
+      setPhone(formattedPhone);
+      setPhoneOtpSent(true);
+      setPhoneOtpCode("");
+      showToast(`6-digit SMS OTP sent to ${formattedPhone}!`);
+      return;
+    }
 
     if (authMode === "magic") {
       const { error } = await supabase.auth.signInWithOtp({
@@ -208,17 +241,19 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       ) : (
         <div className="space-y-4">
           {/* Mode Tabs */}
-          <div className="grid grid-cols-3 gap-1 bg-zinc-100 p-1 rounded-xl text-xs font-bold">
+          <div className="grid grid-cols-4 gap-1 bg-zinc-100 p-1 rounded-xl text-[11px] font-bold">
             {[
               { id: "signup" as const, label: "Create Account" },
               { id: "signin" as const, label: "Sign In" },
               { id: "magic" as const, label: "Email OTP" },
+              { id: "phone" as const, label: "Phone OTP" },
             ].map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => {
                   setMagicLinkSent(false);
+                  setPhoneOtpSent(false);
                   setAuthMode(tab.id);
                 }}
                 className={`py-2 rounded-lg transition-colors ${
@@ -232,7 +267,90 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             ))}
           </div>
 
-          {magicLinkSent ? (
+          {phoneOtpSent ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const supabase = createSupabaseBrowserClient();
+                if (!supabase || !/^\d{6}$/.test(phoneOtpCode.trim())) {
+                  showToast("Enter the 6-digit SMS OTP code.");
+                  return;
+                }
+                setSubmitting(true);
+                const { data, error } = await supabase.auth.verifyOtp({
+                  phone,
+                  token: phoneOtpCode.trim(),
+                  type: "sms",
+                });
+                setSubmitting(false);
+                if (error) {
+                  showToast(error.message);
+                  return;
+                }
+                if (data.user) {
+                  await supabase.from("profiles").upsert(
+                    {
+                      id: data.user.id,
+                      username: `member_${data.user.id.slice(0, 6)}`,
+                      full_name: "Kribbin Member",
+                      updated_at: new Date().toISOString(),
+                    },
+                    { onConflict: "id", ignoreDuplicates: true }
+                  );
+                }
+                await syncProfileToSupabase();
+                showToast("Phone OTP verified! Signed in to Kribbin.");
+                onClose();
+              }}
+              className="space-y-3"
+            >
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-semibold">
+                SMS OTP sent to <span className="underline">{phone}</span>.
+              </div>
+              <div>
+                <label
+                  htmlFor="auth-phone-otp"
+                  className="block text-xs font-semibold text-zinc-700 mb-1"
+                >
+                  6-Digit SMS OTP
+                </label>
+                <input
+                  id="auth-phone-otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  pattern="\d{6}"
+                  required
+                  value={phoneOtpCode}
+                  onChange={(e) =>
+                    setPhoneOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  placeholder="123456"
+                  className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm tracking-widest font-mono"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={submitting || phoneOtpCode.trim().length !== 6}
+                  className="flex-1 h-11 rounded-xl bg-[#E85D4A] hover:bg-[#D44B38] text-white text-xs font-bold disabled:opacity-60"
+                >
+                  {submitting ? "Verifying..." : "Verify SMS OTP"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhoneOtpSent(false);
+                    setPhoneOtpCode("");
+                  }}
+                  className="px-3 h-11 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                >
+                  Change Number
+                </button>
+              </div>
+            </form>
+          ) : magicLinkSent ? (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -327,25 +445,50 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                 </div>
               )}
 
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="block text-xs font-semibold text-zinc-700 mb-1"
-                >
-                  Email Address
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@razorpay.com"
-                  className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
-                />
-              </div>
+              {authMode === "phone" ? (
+                <div>
+                  <label
+                    htmlFor="auth-phone"
+                    className="block text-xs font-semibold text-zinc-700 mb-1"
+                  >
+                    Mobile Number (India +91)
+                  </label>
+                  <input
+                    id="auth-phone"
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                  />
+                  {!enabledOAuth.phone && (
+                    <p className="text-[11px] text-amber-700 mt-1">
+                      Twilio / MSG91 SMS gateway setup needed in Supabase → Providers → Phone.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-xs font-semibold text-zinc-700 mb-1"
+                  >
+                    Email Address
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@razorpay.com"
+                    className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                  />
+                </div>
+              )}
 
-              {authMode !== "magic" && (
+              {(authMode === "signup" || authMode === "signin") && (
                 <div>
                   <label
                     htmlFor="auth-password"
@@ -373,6 +516,8 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               >
                 {authMode === "magic" ? (
                   <Mail className="w-4 h-4" aria-hidden="true" />
+                ) : authMode === "phone" ? (
+                  <Phone className="w-4 h-4" aria-hidden="true" />
                 ) : (
                   <Lock className="w-4 h-4" aria-hidden="true" />
                 )}
@@ -383,7 +528,11 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                       ? "Create Account & Continue"
                       : authMode === "signin"
                         ? "Sign In"
-                        : "Send Email OTP / Link"}
+                        : authMode === "phone"
+                          ? enabledOAuth.phone
+                            ? "Send 6-Digit SMS OTP"
+                            : "Phone OTP (Setup needed)"
+                          : "Send Email OTP / Link"}
                 </span>
               </button>
             </form>

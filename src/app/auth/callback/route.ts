@@ -35,18 +35,34 @@ export async function GET(request: Request) {
         .slice(0, 18);
       const uniqueUsername = `${baseUsername || "member"}_${user.id.slice(0, 4)}`;
 
-      // Upsert initial profile row and mark is_linkedin_verified when signed in via LinkedIn OIDC
-      await supabase.from("profiles").upsert(
-        {
+      // Check if profile already exists so returning OAuth logins don't overwrite user edits or badges
+      const { data: existingProfile } = await supabase
+        .from("profiles")
+        .select("id, full_name, avatar_url, is_linkedin_verified")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (existingProfile) {
+        await supabase
+          .from("profiles")
+          .update({
+            full_name: existingProfile.full_name || rawName,
+            avatar_url: existingProfile.avatar_url || avatarUrl,
+            is_linkedin_verified:
+              Boolean(existingProfile.is_linkedin_verified) || hasLinkedInIdentity,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", user.id);
+      } else {
+        await supabase.from("profiles").insert({
           id: user.id,
           username: uniqueUsername,
           full_name: rawName,
           avatar_url: avatarUrl,
           is_linkedin_verified: hasLinkedInIdentity,
           updated_at: new Date().toISOString(),
-        },
-        { onConflict: "id" }
-      );
+        });
+      }
 
       return NextResponse.redirect(`${origin}${next}`);
     }
