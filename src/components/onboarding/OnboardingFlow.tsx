@@ -72,7 +72,8 @@ export function OnboardingFlow() {
   const [enabledOAuth, setEnabledOAuth] = useState<{
     google: boolean;
     linkedin_oidc: boolean;
-  }>({ google: false, linkedin_oidc: false });
+    phone: boolean;
+  }>({ google: false, linkedin_oidc: false, phone: false });
 
   useEffect(() => {
     fetchSupabaseOAuthProviders().then(setEnabledOAuth);
@@ -127,18 +128,78 @@ export function OnboardingFlow() {
     };
   }, [otpSent]);
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
-    e.preventDefault();
-    otpAbortRef.current?.abort();
-    if (!/^\d{6}$/.test(otpCode.trim())) {
-      showToast("Enter a 6-digit OTP (hint: 123456 for demo)");
+  const normalizeIndianPhone = (raw: string) => {
+    const cleaned = raw.replace(/[\s\-()]/g, "");
+    if (cleaned.startsWith("+")) return cleaned;
+    const digits = cleaned.replace(/\D/g, "");
+    if (digits.length === 10) return `+91${digits}`;
+    return `+${digits}`;
+  };
+
+  const handleSendSmsOtp = async () => {
+    const supabase = createSupabaseBrowserClient();
+    const formattedPhone = normalizeIndianPhone(phoneInput);
+
+    if (!supabase) {
+      setOtpSent(true);
+      showToast("OTP sent via SMS (local preview code: 123456)");
       return;
     }
+
+    if (!enabledOAuth.phone) {
+      updateCurrentUser((prev) => ({
+        ...prev,
+        verification: {
+          ...prev.verification,
+          phone_number: formattedPhone,
+        },
+      }));
+      showToast(
+        "SMS OTP requires Twilio/MSG91 in Supabase → Providers → Phone. Contact saved!"
+      );
+      return;
+    }
+
+    const { error } = supabaseAuthUserId
+      ? await supabase.auth.updateUser({ phone: formattedPhone })
+      : await supabase.auth.signInWithOtp({ phone: formattedPhone });
+
+    if (error) {
+      showToast(error.message);
+      return;
+    }
+    setOtpSent(true);
+    showToast(`6-digit SMS OTP sent to ${formattedPhone}`);
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    otpAbortRef.current?.abort();
+    const code = otpCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      showToast("Enter the 6-digit verification code.");
+      return;
+    }
+
+    const supabase = createSupabaseBrowserClient();
+    const formattedPhone = normalizeIndianPhone(phoneInput);
+    if (supabase && enabledOAuth.phone) {
+      const { error } = await supabase.auth.verifyOtp({
+        phone: formattedPhone,
+        token: code,
+        type: supabaseAuthUserId ? "phone_change" : "sms",
+      });
+      if (error) {
+        showToast(error.message);
+        return;
+      }
+    }
+
     updateCurrentUser((prev) => ({
       ...prev,
       verification: {
         ...prev.verification,
-        phone_number: phoneInput,
+        phone_number: formattedPhone,
         phone_verified: true,
       },
     }));
@@ -828,15 +889,24 @@ export function OnboardingFlow() {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setOtpSent(true);
-                  showToast("OTP sent via SMS (demo code: 123456)");
-                }}
+                onClick={handleSendSmsOtp}
                 className="px-4 h-11 rounded-xl bg-zinc-900 text-white text-xs font-bold hover:bg-zinc-800 shrink-0"
               >
-                {otpSent ? "Resend OTP" : "Send SMS OTP"}
+                {otpSent
+                  ? "Resend OTP"
+                  : isSupabaseConfigured() && !enabledOAuth.phone
+                    ? "Save Phone Number"
+                    : "Send SMS OTP"}
               </button>
             </div>
+
+            {isSupabaseConfigured() && !enabledOAuth.phone && (
+              <p className="text-[11px] text-zinc-500">
+                SMS OTP gateway (Twilio / MSG91) is not enabled in Supabase yet —
+                saving your number attaches it to your profile without fake OTP
+                badges.
+              </p>
+            )}
 
             {otpSent && (
               <form
@@ -851,7 +921,7 @@ export function OnboardingFlow() {
                   Verification code
                 </label>
                 <p id="otp-format-hint" className="text-[11px] text-zinc-500">
-                  Enter the 6-digit SMS code (demo: 123456). Auto-fills on supported devices.
+                  Enter the 6-digit SMS code. Auto-fills on supported devices.
                 </p>
                 <div className="flex gap-2">
                   <input

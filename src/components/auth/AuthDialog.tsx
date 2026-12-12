@@ -37,10 +37,12 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
+  const [emailOtpCode, setEmailOtpCode] = useState("");
   const [enabledOAuth, setEnabledOAuth] = useState<{
     google: boolean;
     linkedin_oidc: boolean;
-  }>({ google: false, linkedin_oidc: false });
+    phone: boolean;
+  }>({ google: false, linkedin_oidc: false, phone: false });
 
   // Check Supabase /auth/v1/settings to detect which external OAuth providers are enabled
   useEffect(() => {
@@ -100,7 +102,8 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         return;
       }
       setMagicLinkSent(true);
-      showToast(`Magic link sent to ${email.trim()}!`);
+      setEmailOtpCode("");
+      showToast(`OTP & Magic link sent to ${email.trim()}!`);
       return;
     }
 
@@ -209,7 +212,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             {[
               { id: "signup" as const, label: "Create Account" },
               { id: "signin" as const, label: "Sign In" },
-              { id: "magic" as const, label: "Magic Link" },
+              { id: "magic" as const, label: "Email OTP" },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -230,9 +233,78 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
           </div>
 
           {magicLinkSent ? (
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-800 font-semibold">
-              Check your inbox ({email}) to finish signing in!
-            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const supabase = createSupabaseBrowserClient();
+                if (!supabase || !/^\d{6}$/.test(emailOtpCode.trim())) {
+                  showToast("Enter the 6-digit OTP code from your email.");
+                  return;
+                }
+                setSubmitting(true);
+                const { error } = await supabase.auth.verifyOtp({
+                  email: email.trim(),
+                  token: emailOtpCode.trim(),
+                  type: "email",
+                });
+                setSubmitting(false);
+                if (error) {
+                  showToast(error.message);
+                  return;
+                }
+                await syncProfileToSupabase();
+                showToast("Email OTP verified! Signed in to Kribbin.");
+                onClose();
+              }}
+              className="space-y-3"
+            >
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-semibold">
+                Check <span className="underline">{email}</span> — click the link
+                in your email or enter the 6-digit code below.
+              </div>
+              <div>
+                <label
+                  htmlFor="auth-email-otp"
+                  className="block text-xs font-semibold text-zinc-700 mb-1"
+                >
+                  6-Digit Email OTP
+                </label>
+                <input
+                  id="auth-email-otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  pattern="\d{6}"
+                  required
+                  value={emailOtpCode}
+                  onChange={(e) =>
+                    setEmailOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  placeholder="123456"
+                  className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm tracking-widest font-mono"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={submitting || emailOtpCode.trim().length !== 6}
+                  className="flex-1 h-11 rounded-xl bg-[#E85D4A] hover:bg-[#D44B38] text-white text-xs font-bold disabled:opacity-60"
+                >
+                  {submitting ? "Verifying..." : "Verify 6-Digit OTP"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMagicLinkSent(false);
+                    setEmailOtpCode("");
+                  }}
+                  className="px-3 h-11 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                >
+                  Change Email
+                </button>
+              </div>
+            </form>
           ) : (
             <form onSubmit={handleEmailAuth} className="space-y-3">
               {authMode === "signup" && (
@@ -311,7 +383,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                       ? "Create Account & Continue"
                       : authMode === "signin"
                         ? "Sign In"
-                        : "Send Magic Link"}
+                        : "Send Email OTP / Link"}
                 </span>
               </button>
             </form>
