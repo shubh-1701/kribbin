@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -31,8 +31,13 @@ export function AppShell({
   headerActions?: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { matches, currentUser, supabaseAuthUserId } = useKribbin();
-  const [authOpen, setAuthOpen] = useState(false);
+  const {
+    matches,
+    currentUser,
+    supabaseAuthUserId,
+    authDialogOpen,
+    setAuthDialogOpen,
+  } = useKribbin();
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#FAFAFA]">
@@ -97,7 +102,7 @@ export function AppShell({
             {headerActions}
             <button
               type="button"
-              onClick={() => setAuthOpen(true)}
+              onClick={() => setAuthDialogOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 transition-colors"
             >
               <LogIn className="w-3.5 h-3.5 text-[#E85D4A]" aria-hidden="true" />
@@ -155,7 +160,10 @@ export function AppShell({
           })}
         </div>
       </nav>
-      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
+      <AuthDialog
+        open={authDialogOpen}
+        onClose={() => setAuthDialogOpen(false)}
+      />
     </div>
   );
 }

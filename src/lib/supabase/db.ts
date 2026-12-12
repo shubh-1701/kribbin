@@ -178,6 +178,27 @@ export function mapRawProfile(row: RawProfileRow): KribbinUserProfile {
   };
 }
 
+export async function fetchProfileByUsernameOrId(
+  supabase: SupabaseClient,
+  idOrUsername: string
+): Promise<KribbinUserProfile | null> {
+  const isUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      idOrUsername
+    );
+  const query = supabase
+    .from("profiles")
+    .select("*, listings(*)")
+    .limit(1);
+
+  const { data, error } = isUuid
+    ? await query.eq("id", idOrUsername).maybeSingle()
+    : await query.ilike("username", idOrUsername).maybeSingle();
+
+  if (error || !data) return null;
+  return mapRawProfile(data as RawProfileRow);
+}
+
 export async function fetchCurrentUserProfile(
   supabase: SupabaseClient,
   authUserId: string
@@ -513,6 +534,7 @@ export async function persistSquadCreate(
   const { data } = await supabase
     .from("squads")
     .insert({
+      id: squad.id,
       creator_id: creatorId,
       squad_name: squad.squad_name,
       tagline: squad.tagline,
@@ -537,6 +559,188 @@ export async function persistSquadCreate(
       status: "accepted",
     });
   }
+}
+
+export async function joinSquadInSupabase(
+  supabase: SupabaseClient,
+  params: {
+    squadId: string;
+    userId: string;
+    contributionInr: number;
+    newCombinedBudget: number;
+    introNote?: string;
+  }
+) {
+  await supabase.from("squad_members").upsert(
+    {
+      squad_id: params.squadId,
+      user_id: params.userId,
+      role: "member",
+      budget_contribution: params.contributionInr,
+      status: "accepted",
+    },
+    { onConflict: "squad_id,user_id" }
+  );
+
+  await supabase
+    .from("squads")
+    .update({ combined_budget: params.newCombinedBudget })
+    .eq("id", params.squadId);
+
+  if (params.introNote?.trim()) {
+    await supabase.from("squad_messages").insert({
+      squad_id: params.squadId,
+      sender_id: params.userId,
+      body: params.introNote.trim(),
+    });
+  }
+}
+
+export async function fetchLiveSquads(
+  supabase: SupabaseClient
+): Promise<TeamUpSquad[] | null> {
+  const { data: rows, error } = await supabase
+    .from("squads")
+    .select(
+      `
+      *,
+      members:squad_members(*, profile:profiles(*)),
+      messages:squad_messages(*, sender:profiles!sender_id(full_name, avatar_url)),
+      shortlists:shortlisted_flats(*, added_by:profiles!added_by_id(full_name), comments:squad_shortlist_comments(*, author:profiles!author_id(full_name)))
+    `
+    )
+    .in("status", ["forming", "active"])
+    .order("created_at", { ascending: false })
+    .limit(25);
+
+  if (error || !rows || rows.length === 0) {
+    return null;
+  }
+
+  interface RawSquadMember {
+    status?: string;
+    role?: string;
+    budget_contribution?: number;
+    profile?: RawProfileRow | null;
+  }
+  interface RawSquadMessage {
+    id: string;
+    sender_id: string;
+    body: string;
+    created_at: string;
+    is_system?: boolean;
+    sender?: { full_name?: string; avatar_url?: string } | null;
+  }
+  interface RawShortlistComment {
+    id: string;
+    author_id: string;
+    body: string;
+    created_at: string;
+    author?: { full_name?: string } | null;
+  }
+  interface RawShortlistFlat {
+    id: string;
+    added_by_id: string;
+    title: string;
+    locality: string;
+    link_url?: string | null;
+    total_rent: number;
+    listing_source?: string;
+    status?: string;
+    upvotes?: string[];
+    downvotes?: string[];
+    created_at: string;
+    added_by?: { full_name?: string } | null;
+    comments?: RawShortlistComment[];
+  }
+
+  return rows.map((row) => {
+    const rawMembers = (Array.isArray(row.members)
+      ? row.members
+      : []) as RawSquadMember[];
+    const members = rawMembers
+      .filter((m): m is RawSquadMember & { profile: RawProfileRow } =>
+        Boolean(m.status === "accepted" && m.profile)
+      )
+      .map((m) => ({
+        user: mapRawProfile(m.profile),
+        role: (m.role === "leader" ? "leader" : "member") as "leader" | "member",
+        budget_contribution_inr: m.budget_contribution ?? 15000,
+      }));
+
+    const rawMsgs = (Array.isArray(row.messages)
+      ? row.messages
+      : []) as RawSquadMessage[];
+    const messages = rawMsgs
+      .map((msg) => ({
+        id: msg.id,
+        squad_id: row.id as string,
+        sender_id: msg.sender_id,
+        sender_name: msg.sender?.full_name ?? "Squad Member",
+        sender_avatar: msg.sender?.avatar_url ?? undefined,
+        body: msg.body,
+        created_at: msg.created_at,
+        is_system: Boolean(msg.is_system),
+      }))
+      .sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+
+    const memberCount = Math.max(1, members.length);
+    const rawFlats = (Array.isArray(row.shortlists)
+      ? row.shortlists
+      : []) as RawShortlistFlat[];
+    const shortlisted_flats: ShortlistedFlat[] = rawFlats.map((f) => {
+      const rawComments = Array.isArray(f.comments) ? f.comments : [];
+      return {
+        id: f.id,
+        squad_id: row.id as string,
+        added_by_id: f.added_by_id,
+        added_by_name: f.added_by?.full_name ?? "Squad Member",
+        title: f.title,
+        locality: f.locality,
+        link_url: f.link_url ?? undefined,
+        total_rent_inr: f.total_rent,
+        per_person_split_inr: Math.round(f.total_rent / memberCount),
+        listing_source: f.listing_source === "broker" ? "broker" : "owner",
+        status: (f.status as ShortlistStatus) ?? "to_visit",
+        upvotes: Array.isArray(f.upvotes) ? f.upvotes : [],
+        downvotes: Array.isArray(f.downvotes) ? f.downvotes : [],
+        comments: rawComments.map((c) => ({
+          id: c.id,
+          author_id: c.author_id,
+          author_name: c.author?.full_name ?? "Squad Member",
+          body: c.body,
+          created_at: c.created_at,
+        })),
+        created_at: f.created_at,
+      };
+    });
+
+    return {
+      id: row.id as string,
+      creator_id: row.creator_id as string,
+      squad_name: row.squad_name as string,
+      tagline: row.tagline as string,
+      city: row.city as string,
+      target_localities: Array.isArray(row.target_localities)
+        ? (row.target_localities as string[])
+        : [],
+      target_bhk: row.target_bhk === "3BHK" ? "3BHK" : "2BHK",
+      combined_budget_inr: row.combined_budget as number,
+      max_members: row.max_members === 2 ? 2 : 3,
+      move_in_timeline:
+        (row.move_in_timeline as TeamUpSquad["move_in_timeline"]) ??
+        "within_30_days",
+      target_move_in_date:
+        (row.target_move_in_date as string | null) ?? undefined,
+      status: (row.status as TeamUpSquad["status"]) ?? "forming",
+      members,
+      messages,
+      shortlisted_flats,
+    } satisfies TeamUpSquad;
+  });
 }
 
 export async function fetchMatchThreadsForUser(

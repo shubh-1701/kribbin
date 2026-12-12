@@ -23,7 +23,11 @@ import {
 import { useKribbin } from "@/components/KribbinProvider";
 import { HINGE_PROMPT_BANK } from "@/lib/constants";
 import { INDIAN_CITY_HUBS } from "@/lib/geo";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  createSupabaseBrowserClient,
+  fetchSupabaseOAuthProviders,
+  isSupabaseConfigured,
+} from "@/lib/supabase/client";
 import { uploadRoomPhotos, uploadVideoTour } from "@/lib/supabase/storage";
 import { LISTING_PULSE_MS } from "@/lib/expiry";
 import { TrustBadges } from "@/components/ui/TrustBadges";
@@ -56,6 +60,7 @@ export function OnboardingFlow() {
     updateCurrentUser,
     syncProfileToSupabase,
     supabaseAuthUserId,
+    setAuthDialogOpen,
     showToast,
   } = useKribbin();
 
@@ -64,6 +69,14 @@ export function OnboardingFlow() {
   const [magicSent, setMagicSent] = useState(false);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [enabledOAuth, setEnabledOAuth] = useState<{
+    google: boolean;
+    linkedin_oidc: boolean;
+  }>({ google: false, linkedin_oidc: false });
+
+  useEffect(() => {
+    fetchSupabaseOAuthProviders().then(setEnabledOAuth);
+  }, []);
 
   // Step 2: Verification inputs
   const [phoneInput, setPhoneInput] = useState(
@@ -169,44 +182,54 @@ export function OnboardingFlow() {
     );
   };
 
-  const handleLinkedInConnect = async () => {
-    const supabase = createSupabaseBrowserClient();
-    if (supabase) {
-      await supabase.auth.signInWithOAuth({
-        provider: "linkedin_oidc",
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
-        },
-      });
-      return;
-    }
-
-    updateCurrentUser((prev) => ({
-      ...prev,
-      verification: {
-        ...prev.verification,
-        linkedin_verified: true,
-        linkedin_company_or_college: linkedinCompany || "Razorpay",
-        linkedin_job_title: linkedinTitle || "Product Engineer",
-        linkedin_mutual_count: Math.max(4, prev.verification.linkedin_mutual_count),
-      },
-    }));
-    showToast("LinkedIn OAuth connected! Company & mutuals verified.");
-  };
-
-  const handleGoogleConnect = async () => {
+  const connectOAuthProvider = async (provider: "linkedin_oidc" | "google") => {
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
-      showToast("Add Supabase keys in .env.local to test live Google OAuth.");
+      if (provider === "linkedin_oidc") {
+        updateCurrentUser((prev) => ({
+          ...prev,
+          verification: {
+            ...prev.verification,
+            linkedin_verified: true,
+            linkedin_company_or_college: linkedinCompany || "Razorpay",
+            linkedin_job_title: linkedinTitle || "Product Engineer",
+            linkedin_mutual_count: Math.max(
+              4,
+              prev.verification.linkedin_mutual_count
+            ),
+          },
+        }));
+        showToast("LinkedIn OAuth connected! Company & mutuals verified.");
+      } else {
+        showToast("Add Supabase keys in .env.local to test live Google OAuth.");
+      }
       return;
     }
-    await supabase.auth.signInWithOAuth({
-      provider: "google",
+
+    const label = provider === "linkedin_oidc" ? "LinkedIn OIDC" : "Google";
+    if (!enabledOAuth[provider]) {
+      showToast(
+        `${label} needs Client ID/Secret in Supabase → Providers. Use Email & Password or Magic Link to sign in right now!`
+      );
+      if (!supabaseAuthUserId) {
+        setAuthDialogOpen(true);
+      }
+      return;
+    }
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
       options: {
         redirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
       },
     });
+    if (error) {
+      showToast(error.message);
+    }
   };
+
+  const handleLinkedInConnect = () => connectOAuthProvider("linkedin_oidc");
+  const handleGoogleConnect = () => connectOAuthProvider("google");
 
   const handleMagicLinkSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1525,14 +1548,26 @@ export function OnboardingFlow() {
           <button
             type="button"
             onClick={async () => {
-              await syncProfileToSupabase();
+              if (isSupabaseConfigured() && !supabaseAuthUserId) {
+                showToast(
+                  "Sign in or create an account first so your profile saves live!"
+                );
+                setAuthDialogOpen(true);
+                return;
+              }
+              const res = await syncProfileToSupabase();
+              if (!res.ok) return;
               showToast("Profile & lifestyle scores updated! Finding top matches...");
               router.push("/");
             }}
             className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
           >
             <Sparkles className="w-4 h-4" aria-hidden="true" />
-            <span>Save & Discover Matches</span>
+            <span>
+              {isSupabaseConfigured() && !supabaseAuthUserId
+                ? "Sign In & Publish Live"
+                : "Save & Discover Matches"}
+            </span>
           </button>
         )}
       </div>

@@ -15,11 +15,16 @@ import {
 } from "@/lib/mock-data";
 import { renewListingRecord } from "@/lib/expiry";
 import { calculateCompatibilityScore } from "@/lib/compatibility";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  createSupabaseBrowserClient,
+  isSupabaseConfigured,
+} from "@/lib/supabase/client";
 import {
   fetchCurrentUserProfile,
   fetchLiveDiscoveryProfiles,
+  fetchLiveSquads,
   fetchMatchThreadsForUser,
+  joinSquadInSupabase,
   persistMatchChecklist,
   persistMatchMessage,
   persistShortlistedFlat,
@@ -156,7 +161,12 @@ interface KribbinContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
   supabaseAuthUserId: string | null;
-  syncProfileToSupabase: () => Promise<void>;
+  isLiveMode: boolean;
+  usingSampleDemo: boolean;
+  enableSampleDemo: () => void;
+  authDialogOpen: boolean;
+  setAuthDialogOpen: (open: boolean) => void;
+  syncProfileToSupabase: () => Promise<{ ok: boolean; error?: string }>;
   signOutSupabase: () => Promise<void>;
 }
 
@@ -176,14 +186,23 @@ export const DEFAULT_FILTERS: DiscoveryFilters = {
 };
 
 export function KribbinProvider({ children }: { children: React.ReactNode }) {
+  const isLiveMode = isSupabaseConfigured();
+  const [usingSampleDemo, setUsingSampleDemo] = useState(false);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [currentUser, setCurrentUser] =
     useState<KribbinUserProfile>(CURRENT_DEMO_USER);
-  const [profiles, setProfiles] = useState<KribbinUserProfile[]>(MOCK_PROFILES);
+  const [profiles, setProfiles] = useState<KribbinUserProfile[]>(
+    isLiveMode ? [] : MOCK_PROFILES
+  );
   const [swipedIds, setSwipedIds] = useState<Record<string, "like" | "pass">>(
     {}
   );
-  const [matches, setMatches] = useState<MatchThread[]>(MOCK_MATCHES);
-  const [squads, setSquads] = useState<TeamUpSquad[]>(MOCK_SQUADS);
+  const [matches, setMatches] = useState<MatchThread[]>(
+    isLiveMode ? [] : MOCK_MATCHES
+  );
+  const [squads, setSquads] = useState<TeamUpSquad[]>(
+    isLiveMode ? [] : MOCK_SQUADS
+  );
   const [filters, setFilters] = useState<DiscoveryFilters>(DEFAULT_FILTERS);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [supabaseAuthUserId, setSupabaseAuthUserId] = useState<string | null>(
@@ -213,17 +232,17 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
           setCurrentUser(ownProfile);
         }
         const liveMatches = await fetchMatchThreadsForUser(supabase, userId);
-        if (liveMatches && liveMatches.length > 0) {
-          setMatches(liveMatches);
-        }
+        setMatches(liveMatches ?? []);
+      } else {
+        setMatches([]);
       }
-      const liveProfiles = await fetchLiveDiscoveryProfiles(
-        supabase,
-        userId ?? undefined
-      );
-      if (liveProfiles && liveProfiles.length > 0) {
-        setProfiles(liveProfiles);
-      }
+      const [liveProfiles, liveSquads] = await Promise.all([
+        fetchLiveDiscoveryProfiles(supabase, userId ?? undefined),
+        fetchLiveSquads(supabase),
+      ]);
+      setUsingSampleDemo(false);
+      setProfiles(liveProfiles ?? []);
+      setSquads(liveSquads ?? []);
     };
 
     supabase.auth.getUser().then(({ data }) => {
@@ -437,9 +456,25 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
     setCurrentUser((prev) => updater(prev));
   };
 
-  const syncProfileToSupabase = async () => {
+  const enableSampleDemo = () => {
+    setUsingSampleDemo(true);
+    setProfiles(MOCK_PROFILES);
+    setMatches(MOCK_MATCHES);
+    setSquads(MOCK_SQUADS);
+    showToast("Showing sample preview cards. Sign in & complete onboarding to post live!");
+  };
+
+  const syncProfileToSupabase = async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
     const supabase = createSupabaseBrowserClient();
-    if (!supabase || !supabaseAuthUserId) return;
+    if (!supabase || !supabaseAuthUserId) {
+      return {
+        ok: false,
+        error: "Please sign in first so your profile saves to your real account.",
+      };
+    }
     const { error } = await upsertOnboardingProfile(
       supabase,
       supabaseAuthUserId,
@@ -447,7 +482,16 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
     );
     if (error) {
       showToast(`Supabase sync note: ${error}`);
+      return { ok: false, error };
     }
+    const liveProfiles = await fetchLiveDiscoveryProfiles(
+      supabase,
+      supabaseAuthUserId
+    );
+    if (liveProfiles) {
+      setProfiles(liveProfiles);
+    }
+    return { ok: true };
   };
 
   const signOutSupabase = async () => {
@@ -677,7 +721,10 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createSquad: KribbinContextValue["createSquad"] = (input) => {
-    const squadId = `sq-${Date.now()}`;
+    const squadId =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `sq-${Date.now()}`;
     const newSquad: TeamUpSquad = {
       ...input,
       id: squadId,
@@ -721,6 +768,25 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
     introNote
   ) => {
     const nowIso = new Date().toISOString();
+    const targetSquad = squads.find((sq) => sq.id === squadId);
+    const supabase = createSupabaseBrowserClient();
+    if (
+      supabase &&
+      supabaseAuthUserId &&
+      !usingSampleDemo &&
+      targetSquad &&
+      !targetSquad.members.some((m) => m.user.id === currentUser.id) &&
+      targetSquad.members.length < targetSquad.max_members
+    ) {
+      joinSquadInSupabase(supabase, {
+        squadId,
+        userId: supabaseAuthUserId,
+        contributionInr,
+        newCombinedBudget: targetSquad.combined_budget_inr + contributionInr,
+        introNote,
+      }).catch(() => {});
+    }
+
     setSquads((prev) =>
       prev.map((sq) => {
         if (sq.id !== squadId) return sq;
@@ -744,7 +810,7 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
             created_at: nowIso,
           });
         }
-        if (leader) {
+        if (leader && (!isLiveMode || usingSampleDemo)) {
           newMessages.push({
             id: `sq-msg-${Date.now()}-welcome`,
             squad_id: squadId,
@@ -1021,6 +1087,11 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
       toastMessage,
       showToast,
       supabaseAuthUserId,
+      isLiveMode,
+      usingSampleDemo,
+      enableSampleDemo,
+      authDialogOpen,
+      setAuthDialogOpen,
       syncProfileToSupabase,
       signOutSupabase,
     }),
@@ -1033,6 +1104,9 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
       filters,
       toastMessage,
       supabaseAuthUserId,
+      isLiveMode,
+      usingSampleDemo,
+      authDialogOpen,
     ]
   );
 

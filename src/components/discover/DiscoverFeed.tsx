@@ -51,6 +51,11 @@ export function DiscoverFeed() {
     filters,
     squads,
     showToast,
+    isLiveMode,
+    usingSampleDemo,
+    enableSampleDemo,
+    setAuthDialogOpen,
+    supabaseAuthUserId,
   } = useKribbin();
 
   const [showFilters, setShowFilters] = useState(false);
@@ -597,6 +602,44 @@ export function DiscoverFeed() {
               })}
             </div>
           </motion.article>
+        ) : isLiveMode && profiles.length === 0 && !usingSampleDemo ? (
+          <div className="bg-white rounded-2xl border border-zinc-200 p-8 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[#FFF1EF] text-[#E85D4A] flex items-center justify-center mx-auto">
+              <Sparkles className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h2 className="text-lg font-extrabold text-zinc-900">
+              Be the first verified member in your city
+            </h2>
+            <p className="text-sm text-zinc-600 max-w-md mx-auto">
+              Live database mode is active with zero ghost listings. Create your
+              verified Kribbin profile or list a vacant room to appear in Discovery.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <Link
+                href="/onboarding"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#E85D4A] hover:bg-[#D44B38] text-white text-xs font-bold shadow-xs"
+              >
+                <span>Create Profile / Post Room</span>
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+              {!supabaseAuthUserId && (
+                <button
+                  type="button"
+                  onClick={() => setAuthDialogOpen(true)}
+                  className="px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-bold text-zinc-800"
+                >
+                  Sign In / Sign Up
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={enableSampleDemo}
+                className="px-4 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-semibold text-zinc-700"
+              >
+                Preview Sample Cards
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="bg-white rounded-2xl border border-zinc-200 p-8 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-[#FFF1EF] text-[#E85D4A] flex items-center justify-center mx-auto">
@@ -606,8 +649,8 @@ export function DiscoverFeed() {
               You’ve reviewed all active verified cards
             </h2>
             <p className="text-sm text-zinc-600 max-w-sm mx-auto">
-              Adjust your commute radius/budget filters or replay the demo feed
-              to test different compatibility matches.
+              Adjust your commute radius/budget filters or reset reviewed cards
+              to browse again.
             </p>
             <div className="flex items-center justify-center gap-2 pt-2">
               <button

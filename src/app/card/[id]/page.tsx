@@ -19,8 +19,16 @@ import {
 import { TrustBadges } from "@/components/ui/TrustBadges";
 import { AppShell } from "@/components/AppShell";
 import { getAppBaseUrl } from "@/lib/url";
+import { createSupabasePublicServerClient } from "@/lib/supabase/server";
+import { fetchProfileByUsernameOrId } from "@/lib/supabase/db";
 
-function resolveProfile(idOrUsername: string) {
+async function resolveProfile(idOrUsername: string) {
+  const supabase = createSupabasePublicServerClient();
+  if (supabase) {
+    const live = await fetchProfileByUsernameOrId(supabase, idOrUsername);
+    if (live) return live;
+  }
+
   const all = [CURRENT_DEMO_USER, ...MOCK_PROFILES];
   return (
     all.find(
@@ -37,14 +45,13 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const profile = resolveProfile(id);
+  const profile = await resolveProfile(id);
   const rent = profile.listing
     ? `₹${profile.listing.monthly_rent_inr.toLocaleString("en-IN")}/mo`
     : `Budget ₹${profile.lifestyle.budget_max_inr.toLocaleString("en-IN")}/mo`;
 
   const title = `${profile.full_name} in ${profile.locality}, ${profile.city} (${rent}) · Kribbin`;
   const description = `Verified via ${profile.verification.linkedin_company_or_college ?? "LinkedIn"} · ${DIET_LABELS[profile.lifestyle.diet]} · ${WORK_MODE_LABELS[profile.lifestyle.work_mode]}. Check your Compatibility Score on Kribbin.`;
-
   const baseUrl = getAppBaseUrl();
   const cardUrl = `${baseUrl}/card/${profile.username}`;
   const ogImageUrl = `${baseUrl}/api/og/${profile.username}`;
@@ -80,7 +87,7 @@ export default async function ShareableCardPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const profile = resolveProfile(id);
+  const profile = await resolveProfile(id);
 
   const baseUrl = getAppBaseUrl();
   const cardUrl = `${baseUrl}/card/${profile.username}`;

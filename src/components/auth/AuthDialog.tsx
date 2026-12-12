@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
   Linkedin,
+  Lock,
   LogOut,
   Mail,
   ShieldCheck,
@@ -11,7 +12,10 @@ import {
 } from "lucide-react";
 import { Dialog } from "@/components/ui/Dialog";
 import { useKribbin } from "@/components/KribbinProvider";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  createSupabaseBrowserClient,
+  fetchSupabaseOAuthProviders,
+} from "@/lib/supabase/client";
 
 interface AuthDialogProps {
   open: boolean;
@@ -23,19 +27,41 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     currentUser,
     supabaseAuthUserId,
     signOutSupabase,
+    syncProfileToSupabase,
     showToast,
   } = useKribbin();
+
+  const [authMode, setAuthMode] = useState<"signup" | "signin" | "magic">("signup");
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [sendingEmail, setSendingEmail] = useState(false);
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
+  const [enabledOAuth, setEnabledOAuth] = useState<{
+    google: boolean;
+    linkedin_oidc: boolean;
+  }>({ google: false, linkedin_oidc: false });
+
+  // Check Supabase /auth/v1/settings to detect which external OAuth providers are enabled
+  useEffect(() => {
+    if (!open) return;
+    fetchSupabaseOAuthProviders().then(setEnabledOAuth);
+  }, [open]);
 
   const handleOAuth = async (provider: "google" | "linkedin_oidc") => {
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
       showToast(
-        "Supabase keys not set in .env.local yet — running in interactive demo mode!"
+        "Supabase keys not configured — using local demo mode."
       );
       onClose();
+      return;
+    }
+
+    if (!enabledOAuth[provider]) {
+      showToast(
+        `${provider === "google" ? "Google" : "LinkedIn OIDC"} needs Client ID/Secret in Supabase → Providers. Use Email & Password below right now!`
+      );
       return;
     }
 
@@ -50,33 +76,87 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
   };
 
-  const handleMagicLink = async (e: React.FormEvent) => {
+  const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
-      showToast(
-        "Add NEXT_PUBLIC_SUPABASE_URL & ANON_KEY to .env.local to send live Magic Links."
-      );
+      showToast("Supabase keys missing in .env.local.");
       return;
     }
 
-    setSendingEmail(true);
-    const { error } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
-      },
-    });
-    setSendingEmail(false);
+    setSubmitting(true);
 
+    if (authMode === "magic") {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+        },
+      });
+      setSubmitting(false);
+      if (error) {
+        showToast(error.message);
+        return;
+      }
+      setMagicLinkSent(true);
+      showToast(`Magic link sent to ${email.trim()}!`);
+      return;
+    }
+
+    if (authMode === "signup") {
+      const displayName =
+        fullName.trim() || email.trim().split("@")[0] || "Kribbin Member";
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { full_name: displayName },
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+        },
+      });
+      setSubmitting(false);
+      if (error) {
+        showToast(error.message);
+        return;
+      }
+
+      if (data.user && data.session) {
+        const username = `${displayName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .slice(0, 16)}_${data.user.id.slice(0, 4)}`;
+        await supabase.from("profiles").upsert(
+          {
+            id: data.user.id,
+            username,
+            full_name: displayName,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "id" }
+        );
+        await syncProfileToSupabase();
+        showToast("Account created! Complete your profile in Onboarding.");
+        onClose();
+      } else {
+        setMagicLinkSent(true);
+        showToast("Account created! Check your email to confirm.");
+      }
+      return;
+    }
+
+    // Sign in with password
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setSubmitting(false);
     if (error) {
       showToast(error.message);
       return;
     }
-
-    setMagicLinkSent(true);
-    showToast(`Magic link sent to ${email.trim()}!`);
+    showToast("Signed in to Kribbin!");
+    onClose();
   };
 
   return (
@@ -87,9 +167,9 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       title={
         supabaseAuthUserId
           ? `Signed in as ${currentUser.full_name}`
-          : "Sign in to Kribbin"
+          : "Sign in or Create Account"
       }
-      subtitle="Verify your identity to save matches, upload rooms, and chat live"
+      subtitle="Verify your identity to save matches, post rooms, and chat live"
     >
       {supabaseAuthUserId ? (
         <div className="space-y-4">
@@ -100,12 +180,12 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             />
             <div className="text-xs">
               <p className="font-bold text-emerald-900">
-                Supabase Auth Connected
+                Live Account Connected
               </p>
               <p className="text-emerald-700 mt-0.5">
                 {currentUser.verification.linkedin_verified
-                  ? "LinkedIn OIDC verified · Synced to profiles"
-                  : "Session active · Synced to profiles"}
+                  ? "LinkedIn OIDC verified · Synced to Postgres"
+                  : "Session active · Synced to Postgres"}
               </p>
             </div>
           </div>
@@ -124,67 +204,156 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={() => handleOAuth("linkedin_oidc")}
-              className="w-full h-11 rounded-xl bg-[#0A66C2] hover:bg-[#0855A1] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              <Linkedin className="w-4 h-4" aria-hidden="true" />
-              <span>Continue with LinkedIn (Auto-Verifies Work)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleOAuth("google")}
-              className="w-full h-11 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-900 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              <Sparkles className="w-4 h-4 text-[#E85D4A]" aria-hidden="true" />
-              <span>Continue with Google</span>
-            </button>
-          </div>
-
-          <div className="relative flex items-center py-1">
-            <div className="flex-grow border-t border-zinc-200" />
-            <span className="shrink mx-3 text-[11px] font-semibold uppercase text-zinc-400">
-              Or Email Magic Link
-            </span>
-            <div className="flex-grow border-t border-zinc-200" />
+          {/* Mode Tabs */}
+          <div className="grid grid-cols-3 gap-1 bg-zinc-100 p-1 rounded-xl text-xs font-bold">
+            {[
+              { id: "signup" as const, label: "Create Account" },
+              { id: "signin" as const, label: "Sign In" },
+              { id: "magic" as const, label: "Magic Link" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setMagicLinkSent(false);
+                  setAuthMode(tab.id);
+                }}
+                className={`py-2 rounded-lg transition-colors ${
+                  authMode === tab.id
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
           {magicLinkSent ? (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-800 font-semibold">
-              Check your inbox ({email}) and click the Magic Link to sign in.
+              Check your inbox ({email}) to finish signing in!
             </div>
           ) : (
-            <form onSubmit={handleMagicLink} className="space-y-2.5">
-              <label
-                htmlFor="magic-link-email"
-                className="block text-xs font-semibold text-zinc-700"
-              >
-                Email Address (work, college, or personal)
-              </label>
-              <div className="flex gap-2">
+            <form onSubmit={handleEmailAuth} className="space-y-3">
+              {authMode === "signup" && (
+                <div>
+                  <label
+                    htmlFor="auth-fullname"
+                    className="block text-xs font-semibold text-zinc-700 mb-1"
+                  >
+                    Full Name
+                  </label>
+                  <input
+                    id="auth-fullname"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Aarav Sharma"
+                    className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="auth-email"
+                  className="block text-xs font-semibold text-zinc-700 mb-1"
+                >
+                  Email Address
+                </label>
                 <input
-                  id="magic-link-email"
+                  id="auth-email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@razorpay.com"
-                  className="kribbin-input flex-1 h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                  className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
                 />
-                <button
-                  type="submit"
-                  disabled={sendingEmail}
-                  className="px-4 h-11 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
-                >
-                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{sendingEmail ? "Sending..." : "Send Link"}</span>
-                </button>
               </div>
+
+              {authMode !== "magic" && (
+                <div>
+                  <label
+                    htmlFor="auth-password"
+                    className="block text-xs font-semibold text-zinc-700 mb-1"
+                  >
+                    Password (min 6 characters)
+                  </label>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full h-11 rounded-xl bg-[#E85D4A] hover:bg-[#D44B38] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                {authMode === "magic" ? (
+                  <Mail className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Lock className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>
+                  {submitting
+                    ? "Please wait..."
+                    : authMode === "signup"
+                      ? "Create Account & Continue"
+                      : authMode === "signin"
+                        ? "Sign In"
+                        : "Send Magic Link"}
+                </span>
+              </button>
             </form>
           )}
+
+          <div className="relative flex items-center py-1">
+            <div className="flex-grow border-t border-zinc-200" />
+            <span className="shrink mx-3 text-[11px] font-semibold uppercase text-zinc-400">
+              Social Sign-In
+            </span>
+            <div className="flex-grow border-t border-zinc-200" />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleOAuth("linkedin_oidc")}
+              className={`h-10 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                enabledOAuth.linkedin_oidc
+                  ? "bg-[#0A66C2] hover:bg-[#0855A1] text-white"
+                  : "bg-zinc-100 text-zinc-600 border border-zinc-200"
+              }`}
+            >
+              <Linkedin className="w-4 h-4" aria-hidden="true" />
+              <span>
+                LinkedIn {enabledOAuth.linkedin_oidc ? "" : "(Setup needed)"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOAuth("google")}
+              className={`h-10 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                enabledOAuth.google
+                  ? "bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-900"
+                  : "bg-zinc-100 text-zinc-600 border border-zinc-200"
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-[#E85D4A]" aria-hidden="true" />
+              <span>Google {enabledOAuth.google ? "" : "(Setup needed)"}</span>
+            </button>
+          </div>
 
           <p className="text-[11px] text-zinc-500 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
