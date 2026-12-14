@@ -42,6 +42,9 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
+  const [otpVerifyType, setOtpVerifyType] = useState<"email" | "signup">(
+    "email"
+  );
   const [phoneOtpSent, setPhoneOtpSent] = useState(false);
   const [emailOtpCode, setEmailOtpCode] = useState("");
   const [phoneOtpCode, setPhoneOtpCode] = useState("");
@@ -85,9 +88,31 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
   };
 
+  const ensureInitialProfile = async (
+    supabase: NonNullable<ReturnType<typeof createSupabaseBrowserClient>>,
+    userId: string,
+    displayName: string
+  ) => {
+    const slug = displayName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 16);
+    const username = `${slug || "member"}_${userId.slice(0, 4)}`;
+    await supabase.from("profiles").upsert(
+      {
+        id: userId,
+        username,
+        full_name: displayName,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "id", ignoreDuplicates: true }
+    );
+  };
+
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) return;
+    if (authMode !== "phone" && !email.trim()) return;
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
       showToast("Supabase keys missing in .env.local.");
@@ -127,17 +152,24 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       const { error } = await supabase.auth.signInWithOtp({
         email: email.trim(),
         options: {
+          shouldCreateUser: false,
           emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
         },
       });
       setSubmitting(false);
       if (error) {
-        showToast(error.message);
+        const msg = error.message.toLowerCase();
+        showToast(
+          msg.includes("signups not allowed")
+            ? "No registered account found for this email — use Create Account first."
+            : error.message
+        );
         return;
       }
+      setOtpVerifyType("email");
       setMagicLinkSent(true);
       setEmailOtpCode("");
-      showToast(`OTP & Magic link sent to ${email.trim()}!`);
+      showToast(`Sign-in link / OTP sent to ${email.trim()}!`);
       return;
     }
 
@@ -158,26 +190,27 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         return;
       }
 
-      if (data.user && data.session) {
-        const username = `${displayName
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "_")
-          .slice(0, 16)}_${data.user.id.slice(0, 4)}`;
-        await supabase.from("profiles").upsert(
-          {
-            id: data.user.id,
-            username,
-            full_name: displayName,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "id" }
+      if (
+        data.user &&
+        Array.isArray(data.user.identities) &&
+        data.user.identities.length === 0
+      ) {
+        showToast(
+          "An account with this email already exists. Switch to Sign In."
         );
+        return;
+      }
+
+      if (data.user && data.session) {
+        await ensureInitialProfile(supabase, data.user.id, displayName);
         await syncProfileToSupabase();
         showToast("Account created! Complete your profile in Onboarding.");
         onClose();
       } else {
+        setOtpVerifyType("signup");
+        setEmailOtpCode("");
         setMagicLinkSent(true);
-        showToast("Account created! Check your email to confirm.");
+        showToast("Check your email for the confirmation link or 6-digit code!");
       }
       return;
     }
@@ -289,14 +322,10 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                   return;
                 }
                 if (data.user) {
-                  await supabase.from("profiles").upsert(
-                    {
-                      id: data.user.id,
-                      username: `member_${data.user.id.slice(0, 6)}`,
-                      full_name: "Kribbin Member",
-                      updated_at: new Date().toISOString(),
-                    },
-                    { onConflict: "id", ignoreDuplicates: true }
+                  await ensureInitialProfile(
+                    supabase,
+                    data.user.id,
+                    "Kribbin Member"
                   );
                 }
                 await syncProfileToSupabase();
@@ -361,30 +390,47 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                   return;
                 }
                 setSubmitting(true);
-                const { error } = await supabase.auth.verifyOtp({
+                const { data, error } = await supabase.auth.verifyOtp({
                   email: email.trim(),
                   token: emailOtpCode.trim(),
-                  type: "email",
+                  type: otpVerifyType,
                 });
                 setSubmitting(false);
                 if (error) {
                   showToast(error.message);
                   return;
                 }
+                if (otpVerifyType === "signup" && data.user) {
+                  const displayName =
+                    fullName.trim() ||
+                    email.trim().split("@")[0] ||
+                    "Kribbin Member";
+                  await ensureInitialProfile(
+                    supabase,
+                    data.user.id,
+                    displayName
+                  );
+                }
                 await syncProfileToSupabase();
-                showToast("Email OTP verified! Signed in to Kribbin.");
+                showToast(
+                  otpVerifyType === "signup"
+                    ? "Email confirmed! Complete your profile in Onboarding."
+                    : "Email OTP verified! Signed in to Kribbin."
+                );
                 onClose();
               }}
               className="space-y-3"
             >
               <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 space-y-1">
                 <p className="font-bold">
-                  Sign-in link sent to <span className="underline">{email}</span>!
+                  {otpVerifyType === "signup"
+                    ? "Verification email sent to "
+                    : "Sign-in link sent to "}
+                  <span className="underline">{email}</span>!
                 </p>
                 <p className="text-emerald-700">
-                  Click the <strong>Log In</strong> link inside your email to
-                  sign straight into Kribbin (or enter a 6-digit code below if
-                  your email shows one).
+                  Click the confirmation link inside your email, or enter the
+                  6-digit code below if shown.
                 </p>
               </div>
               <div>
