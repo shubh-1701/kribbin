@@ -1,16 +1,25 @@
 import { NextResponse } from "next/server";
+import type { EmailOtpType } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
+  const tokenHash = searchParams.get("token_hash");
+  const type = searchParams.get("type") as EmailOtpType | null;
   const next = searchParams.get("next") ?? "/onboarding";
 
   const supabase = await createSupabaseServerClient();
-  if (code && supabase) {
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error && data.user) {
-      const user = data.user;
+  if (supabase && (code || (tokenHash && type))) {
+    const authResult = code
+      ? await supabase.auth.exchangeCodeForSession(code)
+      : await supabase.auth.verifyOtp({
+          token_hash: tokenHash!,
+          type: type!,
+        });
+
+    if (!authResult.error && authResult.data.user) {
+      const user = authResult.data.user;
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
       const provider = user.app_metadata?.provider as string | undefined;
       const hasLinkedInIdentity =

@@ -246,7 +246,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             {[
               { id: "signup" as const, label: "Create Account" },
               { id: "signin" as const, label: "Sign In" },
-              { id: "magic" as const, label: "Email OTP" },
+              { id: "magic" as const, label: "Email Link" },
               { id: "phone" as const, label: "Phone OTP" },
             ].map((tab) => (
               <button
@@ -377,9 +377,15 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               }}
               className="space-y-3"
             >
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-semibold">
-                Check <span className="underline">{email}</span> — click the link
-                in your email or enter the 6-digit code below.
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 space-y-1">
+                <p className="font-bold">
+                  Sign-in link sent to <span className="underline">{email}</span>!
+                </p>
+                <p className="text-emerald-700">
+                  Click the <strong>Log In</strong> link inside your email to
+                  sign straight into Kribbin (or enter a 6-digit code below if
+                  your email shows one).
+                </p>
               </div>
               <div>
                 <label
