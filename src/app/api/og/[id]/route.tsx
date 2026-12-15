@@ -1,10 +1,8 @@
-import { ImageResponse } from "@vercel/og";
+import { ImageResponse } from "next/og";
 import { CURRENT_DEMO_USER, MOCK_PROFILES } from "@/lib/mock-data";
 import { DIET_LABELS, WORK_MODE_LABELS } from "@/lib/constants";
 import { createSupabasePublicServerClient } from "@/lib/supabase/server";
 import { fetchProfileByUsernameOrId } from "@/lib/supabase/db";
-
-export const runtime = "edge";
 
 async function findCardProfile(idOrUsername: string) {
   const supabase = createSupabasePublicServerClient();
