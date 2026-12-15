@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { GET as cronGet } from "@/app/api/cron/expire-listings/route";
 import { POST as renewPost } from "@/app/api/listings/[id]/renew/route";
+import { POST as validateEmailPost } from "@/app/api/auth/validate-email/route";
 
 test("GET /api/cron/expire-listings enforces CRON_SECRET and returns success summary", async () => {
   const prevSecret = process.env.CRON_SECRET;
@@ -64,4 +65,24 @@ test("POST /api/listings/[id]/renew performs 1-tap renewal and resets expires_at
   assert.equal(body.status, "active");
   assert.equal(body.listingId, "lst-hsr-202");
   assert.ok(new Date(body.expires_at).getTime() > Date.now() + 6 * 86400 * 1000);
+});
+
+test("POST /api/auth/validate-email rejects malformed and disposable domains", async () => {
+  const badFormatRes = await validateEmailPost(
+    new Request("http://localhost:3000/api/auth/validate-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "not-an-email" }),
+    })
+  );
+  assert.equal(badFormatRes.status, 400);
+
+  const disposableRes = await validateEmailPost(
+    new Request("http://localhost:3000/api/auth/validate-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "user@mailinator.com" }),
+    })
+  );
+  assert.equal(disposableRes.status, 400);
 });

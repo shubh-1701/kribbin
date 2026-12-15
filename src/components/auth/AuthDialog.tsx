@@ -42,6 +42,8 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetEmailSent, setResetEmailSent] = useState(false);
   const [otpVerifyType, setOtpVerifyType] = useState<"email" | "signup">(
     "email"
   );
@@ -174,6 +176,26 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
 
     if (authMode === "signup") {
+      try {
+        const valRes = await fetch("/api/auth/validate-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email.trim() }),
+        });
+        if (!valRes.ok) {
+          const valBody = (await valRes.json().catch(() => null)) as {
+            reason?: string;
+          } | null;
+          setSubmitting(false);
+          showToast(
+            valBody?.reason ?? "Please enter a valid real email address."
+          );
+          return;
+        }
+      } catch {
+        // Allow Supabase check if validation endpoint is momentarily unavailable
+      }
+
       const displayName =
         fullName.trim() || email.trim().split("@")[0] || "Kribbin Member";
       const { data, error } = await supabase.auth.signUp({
@@ -227,6 +249,30 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
     showToast("Signed in to Kribbin!");
     onClose();
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) {
+      showToast("Enter your account email address first.");
+      return;
+    }
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      showToast("Supabase keys missing in .env.local.");
+      return;
+    }
+    setSubmitting(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+    });
+    setSubmitting(false);
+    if (error) {
+      showToast(error.message);
+      return;
+    }
+    setResetEmailSent(true);
+    showToast(`Password reset link sent to ${email.trim()}!`);
   };
 
   return (
@@ -288,6 +334,8 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                 onClick={() => {
                   setMagicLinkSent(false);
                   setPhoneOtpSent(false);
+                  setForgotMode(false);
+                  setResetEmailSent(false);
                   setAuthMode(tab.id);
                 }}
                 className={`py-2 rounded-lg transition-colors ${
@@ -301,7 +349,76 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             ))}
           </div>
 
-          {phoneOtpSent ? (
+          {forgotMode ? (
+            resetEmailSent ? (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-800 space-y-1">
+                  <p className="font-bold">
+                    Password reset email sent to{" "}
+                    <span className="underline">{email}</span>
+                  </p>
+                  <p className="text-emerald-700">
+                    Open your inbox and click the reset link to set a new
+                    password.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMode(false);
+                    setResetEmailSent(false);
+                    setAuthMode("signin");
+                  }}
+                  className="w-full h-11 rounded-xl border border-zinc-200 text-xs font-bold text-zinc-800 hover:bg-zinc-50"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleForgotPassword} className="space-y-3">
+                <p className="text-xs text-zinc-600">
+                  Enter your registered email address and we’ll send a password
+                  reset link.
+                </p>
+                <div>
+                  <label
+                    htmlFor="auth-reset-email"
+                    className="block text-xs font-semibold text-zinc-700 mb-1"
+                  >
+                    Email Address
+                  </label>
+                  <input
+                    id="auth-reset-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@razorpay.com"
+                    className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 h-11 rounded-xl bg-[#E85D4A] hover:bg-[#D44B38] text-white text-xs font-bold disabled:opacity-60"
+                  >
+                    {submitting ? "Sending..." : "Send Reset Link"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMode(false);
+                      setResetEmailSent(false);
+                    }}
+                    className="px-3 h-11 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
+                  >
+                    Back
+                  </button>
+                </div>
+              </form>
+            )
+          ) : phoneOtpSent ? (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -543,12 +660,26 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
 
               {(authMode === "signup" || authMode === "signin") && (
                 <div>
-                  <label
-                    htmlFor="auth-password"
-                    className="block text-xs font-semibold text-zinc-700 mb-1"
-                  >
-                    Password (min 6 characters)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="auth-password"
+                      className="block text-xs font-semibold text-zinc-700"
+                    >
+                      Password (min 6 characters)
+                    </label>
+                    {authMode === "signin" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotMode(true);
+                          setResetEmailSent(false);
+                        }}
+                        className="text-[11px] font-bold text-[#E85D4A] hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
                   <input
                     id="auth-password"
                     type="password"

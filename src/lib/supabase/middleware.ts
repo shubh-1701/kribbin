@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 const PUBLIC_PATHS = [
   "/card/",
   "/api/og/",
+  "/api/auth/",
   "/auth/callback",
   "/icon.svg",
   "/privacy",

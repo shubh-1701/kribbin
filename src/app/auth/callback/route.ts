@@ -7,7 +7,11 @@ export async function GET(request: Request) {
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
-  const next = searchParams.get("next") ?? "/onboarding";
+  const rawNext = searchParams.get("next") ?? "/onboarding";
+  const next =
+    rawNext.startsWith("/") && !rawNext.startsWith("//")
+      ? rawNext
+      : "/onboarding";
 
   const supabase = await createSupabaseServerClient();
   if (supabase && (code || (tokenHash && type))) {
