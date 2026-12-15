@@ -28,6 +28,7 @@ import {
   fetchSupabaseOAuthProviders,
   isSupabaseConfigured,
 } from "@/lib/supabase/client";
+import { normalizeIndianPhone } from "@/lib/utils";
 import { uploadRoomPhotos, uploadVideoTour } from "@/lib/supabase/storage";
 import { LISTING_PULSE_MS } from "@/lib/expiry";
 import { TrustBadges } from "@/components/ui/TrustBadges";
@@ -127,14 +128,6 @@ export function OnboardingFlow() {
       ac.abort();
     };
   }, [otpSent]);
-
-  const normalizeIndianPhone = (raw: string) => {
-    const cleaned = raw.replace(/[\s\-()]/g, "");
-    if (cleaned.startsWith("+")) return cleaned;
-    const digits = cleaned.replace(/\D/g, "");
-    if (digits.length === 10) return `+91${digits}`;
-    return `+${digits}`;
-  };
 
   const handleSendSmsOtp = async () => {
     const supabase = createSupabaseBrowserClient();

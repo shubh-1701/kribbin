@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+} from "@/lib/supabase/server";
+import { isValidPhoneNumber, normalizeIndianPhone } from "@/lib/utils";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -75,6 +79,19 @@ export async function GET(request: Request) {
           is_linkedin_verified: hasLinkedInIdentity,
           updated_at: new Date().toISOString(),
         });
+      }
+
+      // Best-effort: link registered mobile number onto auth.users.phone for confirmed accounts
+      if (!user.phone && typeof meta.phone === "string") {
+        const normalized = normalizeIndianPhone(meta.phone);
+        if (isValidPhoneNumber(normalized)) {
+          const admin = createSupabaseAdminClient();
+          if (admin) {
+            await admin.auth.admin
+              .updateUserById(user.id, { phone: normalized })
+              .catch(() => {});
+          }
+        }
       }
 
       return NextResponse.redirect(`${origin}${next}`);

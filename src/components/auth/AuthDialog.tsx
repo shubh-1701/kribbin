@@ -18,6 +18,7 @@ import {
   createSupabaseBrowserClient,
   fetchSupabaseOAuthProviders,
 } from "@/lib/supabase/client";
+import { isValidPhoneNumber, normalizeIndianPhone } from "@/lib/utils";
 
 interface AuthDialogProps {
   open: boolean;
@@ -124,6 +125,47 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     setSubmitting(true);
 
     if (authMode === "phone") {
+      const formattedPhone = normalizeIndianPhone(phone);
+      if (!isValidPhoneNumber(formattedPhone)) {
+        setSubmitting(false);
+        showToast(
+          "Enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210)."
+        );
+        return;
+      }
+
+      try {
+        const phoneCheckRes = await fetch("/api/auth/check-phone", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: formattedPhone }),
+        });
+        const phoneCheck = (await phoneCheckRes.json().catch(() => null)) as {
+          valid?: boolean;
+          registered?: boolean;
+          reason?: string;
+        } | null;
+
+        if (!phoneCheckRes.ok || phoneCheck?.valid === false) {
+          setSubmitting(false);
+          showToast(
+            phoneCheck?.reason ?? "Enter a valid registered mobile number."
+          );
+          return;
+        }
+        if (!phoneCheck?.registered) {
+          setSubmitting(false);
+          showToast(
+            "This mobile number is not registered yet. Please Create Account first!"
+          );
+          return;
+        }
+      } catch {
+        setSubmitting(false);
+        showToast("Unable to verify registered mobile number right now.");
+        return;
+      }
+
       if (!enabledOAuth.phone) {
         setSubmitting(false);
         showToast(
@@ -131,16 +173,21 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         );
         return;
       }
-      const cleaned = phone.replace(/[\s\-()]/g, "");
-      const formattedPhone = cleaned.startsWith("+")
-        ? cleaned
-        : `+91${cleaned.replace(/\D/g, "")}`;
+
       const { error } = await supabase.auth.signInWithOtp({
         phone: formattedPhone,
+        options: {
+          shouldCreateUser: false,
+        },
       });
       setSubmitting(false);
       if (error) {
-        showToast(error.message);
+        const msg = error.message.toLowerCase();
+        showToast(
+          msg.includes("signups not allowed")
+            ? "This mobile number is not registered yet. Please Create Account first!"
+            : error.message
+        );
         return;
       }
       setPhone(formattedPhone);
@@ -176,12 +223,28 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
 
     if (authMode === "signup") {
+      const formattedPhone = normalizeIndianPhone(phone);
+      if (!isValidPhoneNumber(formattedPhone)) {
+        setSubmitting(false);
+        showToast(
+          "Enter a valid 10-digit Indian mobile number (e.g. +91 98765 43210)."
+        );
+        return;
+      }
+
       try {
-        const valRes = await fetch("/api/auth/validate-email", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: email.trim() }),
-        });
+        const [valRes, phoneRes] = await Promise.all([
+          fetch("/api/auth/validate-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: email.trim() }),
+          }),
+          fetch("/api/auth/check-phone", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ phone: formattedPhone }),
+          }),
+        ]);
         if (!valRes.ok) {
           const valBody = (await valRes.json().catch(() => null)) as {
             reason?: string;
@@ -192,8 +255,18 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
           );
           return;
         }
+        const phoneBody = (await phoneRes.json().catch(() => null)) as {
+          registered?: boolean;
+        } | null;
+        if (phoneBody?.registered) {
+          setSubmitting(false);
+          showToast(
+            "This mobile number is already registered. Use Sign In or Phone OTP."
+          );
+          return;
+        }
       } catch {
-        // Allow Supabase check if validation endpoint is momentarily unavailable
+        // Allow Supabase check if validation endpoints are momentarily unavailable
       }
 
       const displayName =
@@ -202,7 +275,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         email: email.trim(),
         password,
         options: {
-          data: { full_name: displayName },
+          data: { full_name: displayName, phone: formattedPhone },
           emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
         },
       });
@@ -621,7 +694,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                     htmlFor="auth-phone"
                     className="block text-xs font-semibold text-zinc-700 mb-1"
                   >
-                    Mobile Number (India +91)
+                    Registered Mobile Number (India +91)
                   </label>
                   <input
                     id="auth-phone"
@@ -632,30 +705,51 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                     placeholder="+91 98765 43210"
                     className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
                   />
-                  {!enabledOAuth.phone && (
-                    <p className="text-[11px] text-amber-700 mt-1">
-                      Twilio / MSG91 SMS gateway setup needed in Supabase → Providers → Phone.
-                    </p>
-                  )}
+                  <p className="text-[11px] text-zinc-500 mt-1">
+                    {enabledOAuth.phone
+                      ? "Only mobile numbers linked to verified accounts can log in."
+                      : "Registered numbers checked · Twilio / MSG91 SMS gateway setup needed in Supabase → Providers → Phone."}
+                  </p>
                 </div>
               ) : (
-                <div>
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-xs font-semibold text-zinc-700 mb-1"
-                  >
-                    Email Address
-                  </label>
-                  <input
-                    id="auth-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@razorpay.com"
-                    className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label
+                      htmlFor="auth-email"
+                      className="block text-xs font-semibold text-zinc-700 mb-1"
+                    >
+                      Email Address
+                    </label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@razorpay.com"
+                      className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                    />
+                  </div>
+                  {authMode === "signup" && (
+                    <div>
+                      <label
+                        htmlFor="auth-signup-phone"
+                        className="block text-xs font-semibold text-zinc-700 mb-1"
+                      >
+                        Mobile Number (India +91)
+                      </label>
+                      <input
+                        id="auth-signup-phone"
+                        type="tel"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="+91 98765 43210"
+                        className="kribbin-input w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm"
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
               {(authMode === "signup" || authMode === "signin") && (

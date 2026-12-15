@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { GET as cronGet } from "@/app/api/cron/expire-listings/route";
 import { POST as renewPost } from "@/app/api/listings/[id]/renew/route";
 import { POST as validateEmailPost } from "@/app/api/auth/validate-email/route";
+import { POST as checkPhonePost } from "@/app/api/auth/check-phone/route";
+import { isValidPhoneNumber, normalizeIndianPhone } from "@/lib/utils";
 
 test("GET /api/cron/expire-listings enforces CRON_SECRET and returns success summary", async () => {
   const prevSecret = process.env.CRON_SECRET;
@@ -85,4 +87,19 @@ test("POST /api/auth/validate-email rejects malformed and disposable domains", a
     })
   );
   assert.equal(disposableRes.status, 400);
+});
+
+test("POST /api/auth/check-phone normalizes Indian mobile numbers and rejects invalid ones", async () => {
+  assert.equal(normalizeIndianPhone("98765 43210"), "+919876543210");
+  assert.equal(isValidPhoneNumber("+919876543210"), true);
+  assert.equal(isValidPhoneNumber("+9112345"), false);
+
+  const badPhoneRes = await checkPhonePost(
+    new Request("http://localhost:3000/api/auth/check-phone", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: "12345" }),
+    })
+  );
+  assert.equal(badPhoneRes.status, 400);
 });

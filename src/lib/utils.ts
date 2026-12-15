@@ -40,3 +40,28 @@ export function formatDisplayDate(isoDate: string): string {
     year: "numeric",
   }).format(parsed);
 }
+
+export function normalizeIndianPhone(raw: string): string {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, "");
+  if (trimmed.startsWith("+")) {
+    return `+${digits}`;
+  }
+  if (digits.length === 10) {
+    return `+91${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return `+${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return `+91${digits.slice(1)}`;
+  }
+  return digits ? `+${digits}` : "";
+}
+
+export function isValidPhoneNumber(e164: string): boolean {
+  if (e164.startsWith("+91")) {
+    return /^\+91[6-9]\d{9}$/.test(e164);
+  }
+  return /^\+[1-9]\d{7,14}$/.test(e164);
+}
