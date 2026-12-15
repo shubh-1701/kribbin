@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { resolveCoordinates } from "@/lib/geo";
 import type {
   ChatMessage,
   FlatListing,
@@ -27,6 +28,9 @@ interface RawLifestyleJson {
   guests_policy?: LifestylePreferences["overnight_guests"];
   pets?: LifestylePreferences["pets"];
   cleanliness_score?: LifestylePreferences["cleanliness_level"];
+  lat?: number;
+  lng?: number;
+  commute_radius_km?: number;
 }
 
 interface RawListingRow {
@@ -82,17 +86,21 @@ interface RawProfileRow {
 function mapRawListing(
   activeRaw: RawListingRow,
   fallbackCity: string,
-  fallbackLocality: string
+  fallbackLocality: string,
+  fallbackCoords?: { lat: number; lng: number }
 ): FlatListing {
+  const city = activeRaw.city ?? fallbackCity;
+  const locality = activeRaw.locality ?? fallbackLocality;
+  const coords = fallbackCoords ?? resolveCoordinates(city, locality);
   return {
     id: activeRaw.id,
     host_user_id: activeRaw.host_id,
     title: activeRaw.title,
-    city: activeRaw.city ?? fallbackCity,
-    locality: activeRaw.locality ?? fallbackLocality,
+    city,
+    locality,
     address_landmark: activeRaw.landmark ?? undefined,
-    lat: 12.95,
-    lng: 77.64,
+    lat: coords.lat,
+    lng: coords.lng,
     room_type: activeRaw.room_type === "shared" ? "shared" : "private",
     bhk_type: activeRaw.bhk_type ?? "2BHK",
     monthly_rent_inr: activeRaw.monthly_rent,
@@ -120,6 +128,12 @@ export function mapRawProfile(row: RawProfileRow): KribbinUserProfile {
   const listings = Array.isArray(row.listings) ? row.listings : [];
   const activeRaw = listings.find((item) => item.status === "active");
 
+  const city = row.city ?? "Bengaluru";
+  const locality = row.locality ?? "HSR Layout";
+  const resolved = resolveCoordinates(city, locality);
+  const lat = typeof l.lat === "number" ? l.lat : resolved.lat;
+  const lng = typeof l.lng === "number" ? l.lng : resolved.lng;
+
   return {
     id: row.id,
     username: row.username ?? row.id.slice(0, 8),
@@ -128,11 +142,12 @@ export function mapRawProfile(row: RawProfileRow): KribbinUserProfile {
     gender: (row.gender as KribbinUserProfile["gender"]) ?? "other",
     hometown: row.hometown ?? "India",
     intent_mode: row.mode === "host" ? "host" : "seeker",
-    city: row.city ?? "Bengaluru",
-    locality: row.locality ?? "HSR Layout",
-    lat: 12.95,
-    lng: 77.64,
-    commute_radius_km: 5,
+    city,
+    locality,
+    lat,
+    lng,
+    commute_radius_km:
+      typeof l.commute_radius_km === "number" ? l.commute_radius_km : 10,
     bio: row.bio ?? "",
     avatar_url:
       row.avatar_url ??
@@ -169,11 +184,7 @@ export function mapRawProfile(row: RawProfileRow): KribbinUserProfile {
       cleanliness_level: l.cleanliness_score ?? 4,
     },
     listing: activeRaw
-      ? mapRawListing(
-          activeRaw,
-          row.city ?? "Bengaluru",
-          row.locality ?? "HSR Layout"
-        )
+      ? mapRawListing(activeRaw, city, locality, { lat, lng })
       : undefined,
   };
 }
@@ -266,6 +277,9 @@ export async function upsertOnboardingProfile(
         guests_policy: profile.lifestyle.overnight_guests,
         pets: profile.lifestyle.pets,
         cleanliness_score: profile.lifestyle.cleanliness_level,
+        lat: profile.lat,
+        lng: profile.lng,
+        commute_radius_km: profile.commute_radius_km,
       },
       prompts: profile.prompts,
       updated_at: new Date().toISOString(),

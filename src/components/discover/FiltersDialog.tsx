@@ -204,6 +204,11 @@ export function FiltersDialog({ open, onClose }: FiltersDialogProps) {
         <div className="space-y-2.5 pt-1">
           {[
             {
+              key: "nearbyOnly" as const,
+              label: "Only Nearby or Same City Flatmates",
+              desc: "Match strictly within your city or selected commute radius",
+            },
+            {
               key: "verifiedOnly" as const,
               label: "LinkedIn / Work-Email Verified Only",
               desc: "Hide unverified profiles to eliminate broker spam",

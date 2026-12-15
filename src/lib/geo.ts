@@ -86,3 +86,68 @@ export function distanceKm(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c * 10) / 10;
 }
+
+/**
+ * Resolves coordinates for a city/locality using preset metro hubs when available.
+ */
+export function resolveCoordinates(
+  city?: string | null,
+  locality?: string | null
+): { lat: number; lng: number } {
+  const normCity = (city ?? "").trim().toLowerCase();
+  const normLoc = (locality ?? "").trim().toLowerCase();
+  const hub = INDIAN_CITY_HUBS.find(
+    (h) => h.city.toLowerCase() === normCity
+  );
+  if (hub) {
+    const loc = hub.localities.find(
+      (l) => l.name.toLowerCase() === normLoc
+    );
+    return loc ? { lat: loc.lat, lng: loc.lng } : hub.center;
+  }
+  return INDIAN_CITY_HUBS[0].center;
+}
+
+/**
+ * Finds the nearest Indian metro hub and locality to a GPS coordinate.
+ */
+export function findNearestHubLocation(
+  lat: number,
+  lng: number
+): { city: string; locality: string; distanceKm: number } {
+  let best = {
+    city: INDIAN_CITY_HUBS[0].city,
+    locality: INDIAN_CITY_HUBS[0].localities[0].name,
+    distanceKm: Infinity,
+  };
+
+  for (const hub of INDIAN_CITY_HUBS) {
+    for (const loc of hub.localities) {
+      const km = distanceKm(lat, lng, loc.lat, loc.lng);
+      if (km < best.distanceKm) {
+        best = { city: hub.city, locality: loc.name, distanceKm: km };
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Checks whether a candidate matches the user's same city or lies within radiusKm.
+ */
+export function isSameCityOrNearby(
+  anchor: { city: string; lat: number; lng: number },
+  candidate: { city: string; lat: number; lng: number },
+  radiusKm: number
+): { matched: boolean; sameCity: boolean; km: number } {
+  const km = distanceKm(anchor.lat, anchor.lng, candidate.lat, candidate.lng);
+  const sameCity =
+    Boolean(anchor.city.trim()) &&
+    Boolean(candidate.city.trim()) &&
+    anchor.city.trim().toLowerCase() === candidate.city.trim().toLowerCase();
+  return {
+    matched: sameCity || km <= radiusKm,
+    sameCity,
+    km,
+  };
+}

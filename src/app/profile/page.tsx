@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   ExternalLink,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useKribbin } from "@/components/KribbinProvider";
+import { LocationPicker } from "@/components/location/LocationPicker";
 import { TrustBadges } from "@/components/ui/TrustBadges";
 import { ListingPulseBanner } from "@/components/ListingPulseBanner";
 import {
@@ -23,7 +24,8 @@ import {
 } from "@/lib/constants";
 
 export default function ProfilePage() {
-  const { currentUser, profiles, showToast } = useKribbin();
+  const { currentUser, profiles, updateLocationAndSync, showToast } = useKribbin();
+  const [editingLocation, setEditingLocation] = useState(false);
   const sampleHostListing =
     currentUser.listing ?? profiles.find((p) => p.listing)?.listing;
 
@@ -53,12 +55,19 @@ export default function ProfilePage() {
                 <h1 className="text-xl font-extrabold text-zinc-900">
                   {currentUser.full_name}, {currentUser.age}
                 </h1>
-                <p className="text-xs text-zinc-500 flex items-center gap-1 mt-0.5">
+                <p className="text-xs text-zinc-500 flex items-center gap-1.5 flex-wrap mt-0.5">
                   <MapPin className="w-3.5 h-3.5 text-[#E85D4A]" aria-hidden="true" />
                   <span>
                     {currentUser.locality}, {currentUser.city} · From{" "}
                     {currentUser.hometown}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLocation((v) => !v)}
+                    className="text-[11px] font-bold text-[#E85D4A] hover:underline"
+                  >
+                    {editingLocation ? "Close" : "Change location"}
+                  </button>
                 </p>
               </div>
             </div>
@@ -76,6 +85,23 @@ export default function ProfilePage() {
             verification={currentUser.verification}
             zeroBrokerage={currentUser.lifestyle.zero_brokerage_only}
           />
+
+          {editingLocation && (
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50/60 p-4">
+              <LocationPicker
+                city={currentUser.city}
+                locality={currentUser.locality}
+                lat={currentUser.lat}
+                lng={currentUser.lng}
+                radiusKm={currentUser.commute_radius_km}
+                showRadius
+                onChange={(loc) => {
+                  updateLocationAndSync(loc);
+                }}
+                onNotice={showToast}
+              />
+            </div>
+          )}
 
           <p className="text-sm text-zinc-700">{currentUser.bio}</p>
 

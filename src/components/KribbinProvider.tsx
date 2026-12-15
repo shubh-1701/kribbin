@@ -166,6 +166,13 @@ interface KribbinContextValue {
   enableSampleDemo: () => void;
   authDialogOpen: boolean;
   setAuthDialogOpen: (open: boolean) => void;
+  updateLocationAndSync: (next: {
+    city: string;
+    locality: string;
+    lat: number;
+    lng: number;
+    radiusKm?: number;
+  }) => Promise<void>;
   syncProfileToSupabase: () => Promise<{ ok: boolean; error?: string }>;
   signOutSupabase: () => Promise<void>;
 }
@@ -176,6 +183,7 @@ export const DEFAULT_FILTERS: DiscoveryFilters = {
   city: "All Cities",
   locality: "All Localities",
   radiusKm: 15,
+  nearbyOnly: true,
   preferredGender: "any",
   maxBudgetInr: 40000,
   moveInTimeline: "any",
@@ -496,6 +504,56 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
     }
     return { ok: true };
   };
+
+  const updateLocationAndSync: KribbinContextValue["updateLocationAndSync"] =
+    async (next) => {
+      const nextRadius = next.radiusKm ?? currentUser.commute_radius_km;
+      const updatedProfile: KribbinUserProfile = {
+        ...currentUser,
+        city: next.city,
+        locality: next.locality,
+        lat: next.lat,
+        lng: next.lng,
+        commute_radius_km: nextRadius,
+        listing: currentUser.listing
+          ? {
+              ...currentUser.listing,
+              city: next.city,
+              locality: next.locality,
+              lat: next.lat,
+              lng: next.lng,
+            }
+          : undefined,
+      };
+      setCurrentUser(updatedProfile);
+      setFilters((prev) => ({
+        ...prev,
+        city: next.city || "All Cities",
+        locality: "All Localities",
+        radiusKm: nextRadius,
+        nearbyOnly: true,
+      }));
+
+      const supabase = createSupabaseBrowserClient();
+      if (supabase && supabaseAuthUserId) {
+        const { error } = await upsertOnboardingProfile(
+          supabase,
+          supabaseAuthUserId,
+          updatedProfile
+        );
+        if (error) {
+          showToast(`Location updated locally (${error})`);
+          return;
+        }
+        const liveProfiles = await fetchLiveDiscoveryProfiles(
+          supabase,
+          supabaseAuthUserId
+        );
+        if (liveProfiles) {
+          setProfiles(liveProfiles);
+        }
+      }
+    };
 
   const signOutSupabase = async () => {
     const supabase = createSupabaseBrowserClient();
@@ -1095,6 +1153,7 @@ export function KribbinProvider({ children }: { children: React.ReactNode }) {
       enableSampleDemo,
       authDialogOpen,
       setAuthDialogOpen,
+      updateLocationAndSync,
       syncProfileToSupabase,
       signOutSupabase,
     }),

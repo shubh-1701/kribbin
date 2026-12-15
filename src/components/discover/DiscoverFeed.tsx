@@ -20,7 +20,10 @@ import {
 import { useKribbin } from "@/components/KribbinProvider";
 import { calculateCompatibilityScore } from "@/lib/compatibility";
 import { evaluateListingPulse } from "@/lib/expiry";
-import { distanceKm, INDIAN_CITY_HUBS } from "@/lib/geo";
+import {
+  isSameCityOrNearby,
+  resolveCoordinates,
+} from "@/lib/geo";
 import { formatDisplayDate } from "@/lib/utils";
 import {
   COOKING_LABELS,
@@ -36,6 +39,7 @@ import { VideoTourPlayer } from "@/components/discover/VideoTourPlayer";
 import { TrueOutflowCard } from "@/components/discover/TrueOutflowCard";
 import { CompatibilityModal } from "@/components/discover/CompatibilityModal";
 import { FiltersDialog } from "@/components/discover/FiltersDialog";
+import { LocationPicker } from "@/components/location/LocationPicker";
 import { Dialog } from "@/components/ui/Dialog";
 import { ListingPulseBanner } from "@/components/ListingPulseBanner";
 import type { KribbinUserProfile, PromptAnswer } from "@/types/kribbin";
@@ -49,6 +53,8 @@ export function DiscoverFeed() {
     passProfile,
     resetFeed,
     filters,
+    setFilters,
+    updateLocationAndSync,
     squads,
     showToast,
     isLiveMode,
@@ -59,6 +65,7 @@ export function DiscoverFeed() {
   } = useKribbin();
 
   const [showFilters, setShowFilters] = useState(false);
+  const [showLocationEditor, setShowLocationEditor] = useState(false);
   const [showScoreModal, setShowScoreModal] = useState(false);
 
   // Inline prompt reply state (per prompt card)
@@ -85,19 +92,54 @@ export function DiscoverFeed() {
     [currentUser.listing, profiles]
   );
 
-  const visibleCandidates = useMemo(() => {
-    const activeHub = INDIAN_CITY_HUBS.find((h) => h.city === filters.city);
-    const activeLoc = activeHub?.localities.find(
-      (l) => l.name === filters.locality
-    );
+  const anchorCity =
+    filters.city !== "All Cities" ? filters.city : currentUser.city;
+  const anchorLocality =
+    filters.city !== "All Cities" && filters.locality !== "All Localities"
+      ? filters.locality
+      : currentUser.locality;
+  const anchorCoords = useMemo(() => {
+    if (filters.city !== "All Cities") {
+      if (filters.locality !== "All Localities") {
+        return resolveCoordinates(filters.city, filters.locality);
+      }
+      if (filters.city.trim().toLowerCase() === currentUser.city.trim().toLowerCase()) {
+        return { lat: currentUser.lat, lng: currentUser.lng };
+      }
+      return resolveCoordinates(filters.city, undefined);
+    }
+    return { lat: currentUser.lat, lng: currentUser.lng };
+  }, [
+    filters.city,
+    filters.locality,
+    currentUser.city,
+    currentUser.lat,
+    currentUser.lng,
+  ]);
 
+  const visibleCandidates = useMemo(() => {
     return profiles
       .filter((p) => !swipedIds[p.id])
-      .filter((p) => {
-        if (filters.city !== "All Cities" && p.city !== filters.city) return false;
+      .map((profile) => ({
+        profile,
+        proximity: isSameCityOrNearby(
+          { city: anchorCity, lat: anchorCoords.lat, lng: anchorCoords.lng },
+          { city: profile.city, lat: profile.lat, lng: profile.lng },
+          filters.radiusKm
+        ),
+      }))
+      .filter(({ profile: p, proximity }) => {
+        if (filters.nearbyOnly && !proximity.matched) {
+          return false;
+        }
+        if (filters.city !== "All Cities" && !proximity.sameCity && proximity.km > filters.radiusKm) {
+          return false;
+        }
         if (
+          filters.city !== "All Cities" &&
           filters.locality !== "All Localities" &&
-          p.locality !== filters.locality
+          p.locality.toLowerCase() !== filters.locality.toLowerCase() &&
+          proximity.km > filters.radiusKm
         ) {
           return false;
         }
@@ -132,22 +174,25 @@ export function DiscoverFeed() {
             return false;
           }
         }
-        if (activeLoc) {
-          const km = distanceKm(activeLoc.lat, activeLoc.lng, p.lat, p.lng);
-          if (km > filters.radiusKm) return false;
-        }
         return true;
       })
-      .map((profile) => ({
+      .map(({ profile, proximity }) => ({
         profile,
+        distanceKm: proximity.km,
+        sameCity: proximity.sameCity,
         compatibility: calculateCompatibilityScore({
           userLifestyle: currentUser.lifestyle,
           candidateLifestyle: profile.lifestyle,
           candidateListing: profile.listing,
         }),
       }))
-      .sort((a, b) => b.compatibility.overallScore - a.compatibility.overallScore);
-  }, [profiles, swipedIds, filters, currentUser.lifestyle]);
+      .sort((a, b) => {
+        const scoreDiff = b.compatibility.overallScore - a.compatibility.overallScore;
+        if (Math.abs(scoreDiff) >= 3) return scoreDiff;
+        if (a.sameCity !== b.sameCity) return a.sameCity ? -1 : 1;
+        return a.distanceKm - b.distanceKm;
+      });
+  }, [profiles, swipedIds, filters, anchorCity, anchorCoords, currentUser.lifestyle]);
 
   const currentCard = visibleCandidates[0];
 
@@ -256,6 +301,53 @@ export function DiscoverFeed() {
         </button>
       </div>
 
+      {/* Location & Nearby Filter Bar */}
+      <div className="rounded-2xl bg-white border border-zinc-200 px-3.5 py-2.5 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-lg bg-[#FFF1EF] text-[#E85D4A] flex items-center justify-center shrink-0">
+              <MapPin className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-zinc-900 truncate">
+                {anchorLocality ? `${anchorLocality}, ` : ""}
+                {anchorCity}
+              </p>
+              <p className="text-[11px] text-zinc-500">
+                {filters.nearbyOnly
+                  ? `Showing flatmates in ${anchorCity} or within ${filters.radiusKm} km`
+                  : "Showing flatmates across all cities"}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowLocationEditor((v) => !v)}
+            className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-bold text-zinc-800 shrink-0"
+          >
+            {showLocationEditor ? "Done" : "Add / Change Location"}
+          </button>
+        </div>
+
+        {showLocationEditor && (
+          <div className="pt-2 border-t border-zinc-100">
+            <LocationPicker
+              city={anchorCity}
+              locality={anchorLocality}
+              lat={anchorCoords.lat}
+              lng={anchorCoords.lng}
+              radiusKm={filters.radiusKm}
+              showRadius
+              onChange={(loc) => {
+                updateLocationAndSync(loc);
+              }}
+              onNotice={showToast}
+            />
+          </div>
+        )}
+      </div>
+
       {/* 7-Day Listing Pulse Demo Banner */}
       {demoExpiringListing && <ListingPulseBanner listing={demoExpiringListing} />}
 
@@ -334,8 +426,12 @@ export function DiscoverFeed() {
                         aria-hidden="true"
                       />
                       <span>
-                        {currentCard.profile.locality}, {currentCard.profile.city} ·
-                        From {currentCard.profile.hometown}
+                        {currentCard.profile.locality}, {currentCard.profile.city} ·{" "}
+                        {currentCard.distanceKm <= 25
+                          ? `${currentCard.distanceKm} km away`
+                          : currentCard.sameCity
+                            ? "Same City"
+                            : `${currentCard.distanceKm} km away`}
                       </span>
                     </p>
                   </div>
@@ -646,19 +742,32 @@ export function DiscoverFeed() {
               <Home className="w-6 h-6" aria-hidden="true" />
             </div>
             <h2 className="text-lg font-extrabold text-zinc-900">
-              You’ve reviewed all active verified cards
+              No flatmates left near {anchorCity}
             </h2>
             <p className="text-sm text-zinc-600 max-w-sm mx-auto">
-              Adjust your commute radius/budget filters or reset reviewed cards
-              to browse again.
+              Only flatmates in {anchorCity} or within {filters.radiusKm} km are
+              shown. Change your location, widen the radius, or reload skipped
+              cards.
             </p>
-            <div className="flex items-center justify-center gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowFilters(true)}
+                onClick={() => setShowLocationEditor(true)}
                 className="px-4 py-2.5 rounded-xl border border-zinc-200 text-xs font-bold text-zinc-800 hover:bg-zinc-50"
               >
-                Adjust Filters
+                Change Location
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    radiusKm: 25,
+                  }))
+                }
+                className="px-4 py-2.5 rounded-xl border border-zinc-200 text-xs font-bold text-zinc-800 hover:bg-zinc-50"
+              >
+                Widen to 25 km
               </button>
               <button
                 type="button"

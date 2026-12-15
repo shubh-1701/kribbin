@@ -244,6 +244,7 @@ export interface DiscoveryFilters {
   city: string;
   locality: string;
   radiusKm: number;
+  nearbyOnly: boolean;
   preferredGender: PreferredGender;
   maxBudgetInr: number;
   moveInTimeline: MoveInTimeline | "any";

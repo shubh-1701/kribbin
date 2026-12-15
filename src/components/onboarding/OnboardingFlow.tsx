@@ -22,12 +22,12 @@ import {
 } from "lucide-react";
 import { useKribbin } from "@/components/KribbinProvider";
 import { HINGE_PROMPT_BANK } from "@/lib/constants";
-import { INDIAN_CITY_HUBS } from "@/lib/geo";
 import {
   createSupabaseBrowserClient,
   fetchSupabaseOAuthProviders,
   isSupabaseConfigured,
 } from "@/lib/supabase/client";
+import { LocationPicker } from "@/components/location/LocationPicker";
 import { normalizeIndianPhone } from "@/lib/utils";
 import { uploadRoomPhotos, uploadVideoTour } from "@/lib/supabase/storage";
 import { LISTING_PULSE_MS } from "@/lib/expiry";
@@ -457,9 +457,6 @@ export function OnboardingFlow() {
     showToast("DigiLocker High-Trust verification updated!");
   };
 
-  const activeHub =
-    INDIAN_CITY_HUBS.find((h) => h.city === currentUser.city) ??
-    INDIAN_CITY_HUBS[0];
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
@@ -625,69 +622,28 @@ export function OnboardingFlow() {
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="onb-city"
-                className="block text-xs font-semibold text-zinc-700 mb-1"
-              >
-                Target City
-              </label>
-              <select
-                id="onb-city"
-                value={currentUser.city}
-                onChange={(e) => {
-                  const hub =
-                    INDIAN_CITY_HUBS.find((h) => h.city === e.target.value) ??
-                    INDIAN_CITY_HUBS[0];
-                  updateCurrentUser((prev) => ({
-                    ...prev,
-                    city: hub.city,
-                    locality: hub.localities[0].name,
-                    lat: hub.localities[0].lat,
-                    lng: hub.localities[0].lng,
-                  }));
-                }}
-                className="w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm bg-white"
-              >
-                {INDIAN_CITY_HUBS.map((hub) => (
-                  <option key={hub.city} value={hub.city}>
-                    {hub.city}
-                  </option>
-                ))}
-              </select>
-            </div>
+          </div>
 
-            <div>
-              <label
-                htmlFor="onb-locality"
-                className="block text-xs font-semibold text-zinc-700 mb-1"
-              >
-                Primary Locality
-              </label>
-              <select
-                id="onb-locality"
-                value={currentUser.locality}
-                onChange={(e) => {
-                  const loc =
-                    activeHub.localities.find(
-                      (l) => l.name === e.target.value
-                    ) ?? activeHub.localities[0];
-                  updateCurrentUser((prev) => ({
-                    ...prev,
-                    locality: loc.name,
-                    lat: loc.lat,
-                    lng: loc.lng,
-                  }));
-                }}
-                className="w-full h-11 rounded-xl border border-zinc-200 px-3 text-sm bg-white"
-              >
-                {activeHub.localities.map((loc) => (
-                  <option key={loc.name} value={loc.name}>
-                    {loc.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="rounded-2xl border border-zinc-200 bg-zinc-50/50 p-4">
+            <LocationPicker
+              city={currentUser.city}
+              locality={currentUser.locality}
+              lat={currentUser.lat}
+              lng={currentUser.lng}
+              radiusKm={currentUser.commute_radius_km}
+              showRadius
+              onChange={(loc) =>
+                updateCurrentUser((prev) => ({
+                  ...prev,
+                  city: loc.city,
+                  locality: loc.locality,
+                  lat: loc.lat,
+                  lng: loc.lng,
+                  commute_radius_km: loc.radiusKm ?? prev.commute_radius_km,
+                }))
+              }
+              onNotice={showToast}
+            />
           </div>
 
           {/* Mode A Host Listing & Storage Uploader */}

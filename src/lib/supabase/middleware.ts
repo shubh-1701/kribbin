@@ -5,6 +5,7 @@ const PUBLIC_PATHS = [
   "/card/",
   "/api/og/",
   "/api/auth/",
+  "/api/geo/",
   "/auth/callback",
   "/icon.svg",
   "/privacy",

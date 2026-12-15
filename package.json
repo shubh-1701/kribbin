@@ -11,7 +11,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/__tests__/compatibility.test.ts src/lib/__tests__/expiry.test.ts src/lib/__tests__/api-routes.test.ts"
+    "test": "tsx --test src/lib/__tests__/compatibility.test.ts src/lib/__tests__/expiry.test.ts src/lib/__tests__/api-routes.test.ts src/lib/__tests__/geo.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",
