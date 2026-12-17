@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolve4, resolveMx } from "node:dns/promises";
 
 const DISPOSABLE_DOMAINS = new Set([
   "mailinator.com",
@@ -18,6 +17,31 @@ const DISPOSABLE_DOMAINS = new Set([
 ]);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+interface DohResponse {
+  Status?: number;
+  Answer?: Array<{ data?: string; type?: number }>;
+}
+
+async function queryDoh(domain: string, type: "MX" | "A"): Promise<DohResponse | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`,
+      {
+        headers: { Accept: "application/dns-json" },
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as DohResponse;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function POST(request: Request) {
   try {
@@ -45,31 +69,26 @@ export async function POST(request: Request) {
       );
     }
 
-    try {
-      const mx = await resolveMx(domain);
-      if (mx && mx.length > 0) {
-        return NextResponse.json({ valid: true });
-      }
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code === "ENOTFOUND" || code === "ENODATA" || code === "ENXDOMAIN") {
-        // RFC 5321 fallback: check A record if no MX record exists
-        try {
-          const ipv4 = await resolve4(domain);
-          if (ipv4 && ipv4.length > 0) {
-            return NextResponse.json({ valid: true });
-          }
-        } catch {
-          return NextResponse.json(
-            {
-              valid: false,
-              reason: `Email domain "${domain}" does not exist or cannot receive email.`,
-            },
-            { status: 400 }
-          );
-        }
-      }
-      // Transient DNS timeout — let Supabase confirmation handle delivery
+    const mx = await queryDoh(domain, "MX");
+    if (!mx) {
+      // Transient DNS/network timeout — let Supabase confirmation handle delivery
+      return NextResponse.json({ valid: true });
+    }
+    if (mx.Status === 0 && mx.Answer && mx.Answer.length > 0) {
+      return NextResponse.json({ valid: true });
+    }
+    if (mx.Status === 3) {
+      return NextResponse.json(
+        {
+          valid: false,
+          reason: `Email domain "${domain}" does not exist or cannot receive email.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const aRecord = await queryDoh(domain, "A");
+    if (aRecord && aRecord.Status === 0 && aRecord.Answer && aRecord.Answer.length > 0) {
       return NextResponse.json({ valid: true });
     }
 
